@@ -1,0 +1,3049 @@
+--═══════════════════════════════════════════════════════════════════
+-- CYBERPUNK RAYFIELD HUB BASE
+--═══════════════════════════════════════════════════════════════════
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local TextChatService = game:GetService("TextChatService")
+local TeleportService = game:GetService("TeleportService")
+local LocalPlayer = Players.LocalPlayer
+
+-- ═══════════════ LOAD RAYFIELD ═══════════════
+local ok, Rayfield = pcall(function()
+    return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+end)
+
+if not ok or not Rayfield then
+    warn("❌ Failed to load Rayfield UI.")
+    return
+end
+
+-- ═══════════════ CREATE WINDOW ═══════════════
+local Window = Rayfield:CreateWindow({
+    Name = "Cyber Hub | v1.0",
+    LoadingTitle = "Initializing Cyber Hub...",
+    LoadingSubtitle = "by You",
+    ConfigurationSaving = { Enabled = true, FolderName = "CyberHub", FileName = "Config" },
+    KeySystem = false,
+    ToggleUIKeybind = "K",
+})
+
+-- ═══════════════ CUSTOM CYBERPUNK THEME ═══════════════
+task.delay(1, function()
+    local rfGui = CoreGui:FindFirstChild("Rayfield")
+    if not rfGui then return end
+    for _, d in ipairs(rfGui:GetDescendants()) do
+        pcall(function()
+            if d:IsA("Frame") or d:IsA("TextButton") or d:IsA("ImageLabel") or d:IsA("ImageButton") then
+                local c = d.BackgroundColor3 or d.ImageColor3
+                if c and c.R < 0.2 and c.G < 0.2 and c.B < 0.2 then
+                    if d:IsA("ImageLabel") or d:IsA("ImageButton") then d.ImageColor3 = Color3.fromRGB(15, 10, 20) else d.BackgroundColor3 = Color3.fromRGB(15, 10, 20) end
+                end
+                if c and c.B > c.R and c.B > 0.3 and c.R < 0.5 then
+                    if d:IsA("ImageLabel") or d:IsA("ImageButton") then d.ImageColor3 = Color3.fromRGB(255, 50, 150) else d.BackgroundColor3 = Color3.fromRGB(255, 50, 150) end
+                end
+            end
+            if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
+                if d.TextColor3 == Color3.fromRGB(255, 255, 255) or d.TextColor3 == Color3.fromRGB(200, 200, 200) then
+                    d.TextColor3 = Color3.fromRGB(0, 255, 255)
+                end
+            end
+        end)
+    end
+end)
+
+-- ═══════════════ WHITELIST & BLACKLIST LOGIC ═══════════════
+local CONFIG = { Whitelist = {}, Blacklist = {} }
+
+local function parseList(text)
+    local t = {}
+    for w in text:gmatch("[^,%s]+") do table.insert(t, w:lower()) end
+    return t
+end
+
+local function nameMatches(plr, list)
+    if not plr or not list then return false end
+    local pName = plr.Name:lower()
+    local dName = plr.DisplayName:lower()
+    for _, v in ipairs(list) do
+        if pName:find(v, 1, true) or dName:find(v, 1, true) then return true end
+    end
+    return false
+end
+
+function isProtected(plr)
+    if not plr or plr == LocalPlayer then return true end
+    if nameMatches(plr, CONFIG.Whitelist) then return true end
+    if #CONFIG.Blacklist > 0 and not nameMatches(plr, CONFIG.Blacklist) then return true end
+    return false
+end
+
+-- ═══════════════ REMOTES & CONFIG FOR FEATURES ═══════════════
+local EventSystem = ReplicatedStorage:FindFirstChild("EventInviteSystem")
+local EventTeleportEvent = EventSystem and EventSystem:FindFirstChild("EventTeleportEvent")
+local CarryRequest = ReplicatedStorage:FindFirstChild("CarryRequest")
+local StopCarry = ReplicatedStorage:FindFirstChild("StopCarry")
+
+local FEATURE_CONFIG = {
+    InstaGymLength = 0,
+    InstaGymHeight = 300,
+    InstaGymDistance = 0,
+    ShieldEnabled = false,
+    ShieldSize = 15,
+    ShieldPushDistance = 4,
+    -- Movement
+    tpWalkSpeed = 1,
+    tpWalkEnabled = false,
+    followTarget = "",
+    followDistance = 5,
+    followEnabled = false,
+    hitTPPosition = Vector3.new(0, 10, 0),
+    hitTPDelay = 1,
+    hitTPEnabled = false,
+}
+
+-- Keybind Configuration Store
+local KEYBINDS = {
+    Void = nil,
+    Bring = nil,
+    ForceField = nil,
+    AutoFarm = nil,
+    TPWalk = nil,
+    Follow = nil,
+    Orbit = nil,
+    PCAura = nil,
+}
+
+-- UI References
+local UI_REFS = {}
+
+-- ═══════════════ FEATURE LOGIC (Void/Bring) ═══════════════
+local VOID_STEP_DELAY = 0.20
+local BRING_STEP_DELAY = 0.11
+local _queueRunning = false
+
+local function _startInstaReturn(savedCFrame, duration)
+    local startTime = tick()
+    local conn
+    conn = RunService.Heartbeat:Connect(function()
+        if tick() - startTime > (duration or 0.8) then conn:Disconnect() return end
+        local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            pcall(function()
+                hrp.CFrame = savedCFrame
+                hrp.AssemblyLinearVelocity = Vector3.new(0, -1, 0)
+            end)
+        end
+    end)
+    return conn
+end
+
+local function performVoidOne(targetPlayer)
+    if not targetPlayer or not targetPlayer.Character then return end
+    local hrp0 = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp0 then return end
+    local mySavedCFrame = hrp0.CFrame
+
+    pcall(function()
+        if CarryRequest then
+            CarryRequest:FireServer(table.unpack({ targetPlayer, FEATURE_CONFIG.InstaGymLength, FEATURE_CONFIG.InstaGymHeight, FEATURE_CONFIG.InstaGymDistance, 0, 0, 0 }))
+        end
+    end)
+    task.wait(0.08)
+    pcall(function() if EventTeleportEvent then EventTeleportEvent:FireServer() end end)
+    task.wait(0.08)
+    pcall(function() if StopCarry then StopCarry:FireServer() end end)
+
+    local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if h then
+        pcall(function() h.CFrame = mySavedCFrame; h.AssemblyLinearVelocity = Vector3.new(0, -1, 0) end)
+    end
+    local conn = _startInstaReturn(mySavedCFrame, 0.15)
+
+    local waited = 0
+    while waited < 0.25 do
+        task.wait(0.03)
+        waited = waited + 0.03
+        local char = targetPlayer and targetPlayer.Character
+        local th = char and char:FindFirstChild("HumanoidRootPart")
+        if not th then break end
+        if th.Position.Y < -100 or (th.Position - mySavedCFrame.Position).Magnitude > 500 then break end
+    end
+    if conn then conn:Disconnect() end
+end
+
+local function performBringOne(targetPlayer, customDestPos)
+    if not targetPlayer or not targetPlayer.Character then return end
+    local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    local destPos = customDestPos or hrp.Position
+    local mySpot = hrp.CFrame
+    local argX = 53.5 - destPos.X
+    local argY = 4.0 - destPos.Y
+    local argZ = 118.2 - destPos.Z
+
+    pcall(function()
+        if CarryRequest then
+            CarryRequest:FireServer(table.unpack({ targetPlayer, argX, argY, argZ, 0, 0, 0 }))
+        end
+    end)
+    task.wait(0.05)
+    pcall(function() if EventTeleportEvent then EventTeleportEvent:FireServer() end end)
+    task.wait(0.05)
+    pcall(function() if StopCarry then StopCarry:FireServer() end end)
+
+    local startTime = tick()
+    local conn
+    conn = RunService.Heartbeat:Connect(function()
+        if tick() - startTime > 0.18 then conn:Disconnect() return end
+        local h = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if h then
+            pcall(function() h.CFrame = mySpot; h.AssemblyLinearVelocity = Vector3.new(0, -1, 0) end)
+        end
+    end)
+    task.wait(0.18)
+end
+
+local function runSequentialQueue(playersList, actionName)
+    if _queueRunning then return end
+    if #playersList == 0 then return end
+    _queueRunning = true
+    task.spawn(function()
+        for i, plr in ipairs(playersList) do
+            if plr and plr.Character and not isProtected(plr) then
+                if actionName == "void" then
+                    performVoidOne(plr)
+                    task.wait(VOID_STEP_DELAY)
+                else
+                    performBringOne(plr)
+                    task.wait(BRING_STEP_DELAY)
+                end
+            end
+        end
+        _queueRunning = false
+    end)
+end
+
+local function collectTargets()
+    local out = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if not isProtected(p) then
+            table.insert(out, p)
+        end
+    end
+    return out
+end
+
+-- ═══════════════ CREATE TABS ═══════════════
+local CombatTab = Window:CreateTab("Combat", "sword")
+local MovementTab = Window:CreateTab("Movement", "move")
+local VisualsTab = Window:CreateTab("Visuals", "eye")
+local ListsTab = Window:CreateTab("Lists", "users")
+local FunTab = Window:CreateTab("Fun Features", "star")
+local KillFarmTab = Window:CreateTab("Kill Farming Bot", "bot")
+local FreezeTab = Window:CreateTab("Freeze", "snowflake")
+local SettingsTab = Window:CreateTab("Settings", "settings")
+
+-- ═══════════════ LISTS TAB ═══════════════
+ListsTab:CreateSection("Player Targeting")
+ListsTab:CreateInput({
+    Name = "Whitelist (Protected)",
+    PlaceholderText = "Enter names...",
+    CurrentValue = "",
+    RemoveTextAfterFocusLost = false,
+    Callback = function(txt) CONFIG.Whitelist = parseList(txt) end,
+})
+ListsTab:CreateInput({
+    Name = "Blacklist (Targets)",
+    PlaceholderText = "Leave empty for everyone...",
+    CurrentValue = "",
+    RemoveTextAfterFocusLost = false,
+    Callback = function(txt) CONFIG.Blacklist = parseList(txt) end,
+})
+ListsTab:CreateParagraph({
+    Title = "How Lists Work",
+    Content = "Whitelist: Players here are IGNORED. Blacklist: If empty, target everyone. If filled, ONLY target those players.",
+})
+
+-- ═══════════════ KEYBINDS ═══════════════
+ListsTab:CreateSection("Keybinds")
+
+local function setupKeybind(name, flagName)
+    ListsTab:CreateInput({
+        Name = name .. " Keybind",
+        PlaceholderText = "e.g. V (single letter)",
+        CurrentValue = "",
+        RemoveTextAfterFocusLost = false,
+        Callback = function(txt)
+            if #txt > 0 then
+                local key = txt:sub(1,1):upper()
+                local kc = Enum.KeyCode[key]
+                if kc then
+                    KEYBINDS[flagName] = kc
+                else
+                    Rayfield:Notify({ Title = "Keybind Error", Content = "Invalid key for " .. name, Duration = 2 })
+                end
+            else
+                KEYBINDS[flagName] = nil
+            end
+        end,
+    })
+end
+
+setupKeybind("Void", "Void")
+setupKeybind("Bring", "Bring")
+setupKeybind("Force Field", "ForceField")
+setupKeybind("Auto Farm", "AutoFarm")
+setupKeybind("TP Walk", "TPWalk")
+setupKeybind("Follow", "Follow")
+setupKeybind("Paz Orbitter", "Orbit")
+setupKeybind("PC Aura", "PCAura")
+
+-- ═══════════════ COMBAT TAB (Offensive) ═══════════════
+CombatTab:CreateSection("Offensive (Void / Bring)")
+
+CombatTab:CreateInput({
+    Name = "Void X Offset", PlaceholderText = "e.g. 0", CurrentValue = tostring(FEATURE_CONFIG.InstaGymLength),
+    RemoveTextAfterFocusLost = false,
+    Callback = function(txt) local num = tonumber(txt); if num then FEATURE_CONFIG.InstaGymLength = num end end,
+})
+
+CombatTab:CreateInput({
+    Name = "Void Y Offset (Height)", PlaceholderText = "e.g. 300", CurrentValue = tostring(FEATURE_CONFIG.InstaGymHeight),
+    RemoveTextAfterFocusLost = false,
+    Callback = function(txt) local num = tonumber(txt); if num then FEATURE_CONFIG.InstaGymHeight = num end end,
+})
+
+CombatTab:CreateInput({
+    Name = "Void Z Offset", PlaceholderText = "e.g. 0", CurrentValue = tostring(FEATURE_CONFIG.InstaGymDistance),
+    RemoveTextAfterFocusLost = false,
+    Callback = function(txt) local num = tonumber(txt); if num then FEATURE_CONFIG.InstaGymDistance = num end end,
+})
+
+CombatTab:CreateButton({
+    Name = "🌀 VOID ALL TARGETS 🌀",
+    Callback = function()
+        local targets = collectTargets()
+        Rayfield:Notify({ Title = "Void", Content = "Queuing " .. #targets .. " target(s)...", Duration = 2 })
+        runSequentialQueue(targets, "void")
+    end,
+})
+
+CombatTab:CreateButton({
+    Name = "📥 BRING ALL TARGETS 📥",
+    Callback = function()
+        local targets = collectTargets()
+        Rayfield:Notify({ Title = "Bring", Content = "Queuing " .. #targets .. " target(s)...", Duration = 2 })
+        runSequentialQueue(targets, "bring")
+    end,
+})
+
+-- ═══════════════ COMBAT TAB (Auto Grab Farmer) ═══════════════
+CombatTab:CreateSection("Auto Grab Farmer")
+
+local CONFIG_Farmer = {
+    ClickCPS = 15,
+    TeleportOffset = 3,
+    WaitAfterGrab = 5,
+    GymCenter = Vector3.new(65.89, 5.01, -11.90),
+    GymX = 56,
+    GymZ = 103,
+    ShiftX = 34
+}
+
+local isFarming = false
+local isWaitingForEmpty = false
+local waitUntilTime = 0
+local farmThread = nil
+local hitboxThread = nil
+local statusText = "Status: Idle"
+local lastGrabSpot = nil
+local recentlyHit = {}
+local farmerHitboxes = {}
+
+local farmerStatusLabel = CombatTab:CreateParagraph({ Title = "Live Status", Content = statusText })
+
+local function farmerClick()
+    local cam = Workspace.CurrentCamera
+    if not cam then return end
+    local vp = cam.ViewportSize
+    local x = math.floor(vp.X / 2)
+    local y = math.floor(vp.Y / 2)
+    pcall(function() VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1) end)
+    task.wait(0.01)
+    pcall(function() VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1) end)
+end
+
+local function expandFarmerHitbox(plr)
+    if not plr or not plr.Character then return end
+    local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    if not farmerHitboxes[plr] then
+        farmerHitboxes[plr] = {
+            Size = hrp.Size, Transparency = hrp.Transparency,
+            Material = hrp.Material, CanCollide = hrp.CanCollide,
+            Color = hrp.Color, Shape = hrp.Shape,
+        }
+    end
+    pcall(function()
+        hrp.Size = Vector3.new(25, 25, 25)
+        hrp.Transparency = 0.5
+        hrp.Color = Color3.fromRGB(255, 100, 100)
+        hrp.Material = Enum.Material.Neon
+        hrp.CanCollide = false
+        hrp.Shape = Enum.PartType.Ball
+    end)
+end
+
+local function restoreFarmerHitbox(plr)
+    if not plr or not plr.Character then return end
+    local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+    local saved = farmerHitboxes[plr]
+    if hrp and saved then
+        pcall(function()
+            hrp.Size = saved.Size
+            hrp.Transparency = saved.Transparency
+            hrp.Material = saved.Material
+            hrp.CanCollide = saved.CanCollide
+            hrp.Color = saved.Color
+            hrp.Shape = saved.Shape
+        end)
+    end
+    farmerHitboxes[plr] = nil
+end
+
+local function restoreAllFarmerHitboxes()
+    for plr in pairs(farmerHitboxes) do
+        restoreFarmerHitbox(plr)
+    end
+end
+
+local function startFarm()
+    if farmThread then task.cancel(farmThread) end
+    if hitboxThread then task.cancel(hitboxThread) end
+
+    isFarming = true
+    isWaitingForEmpty = false
+    waitUntilTime = 0
+    statusText = "Status: Hunting..."
+    recentlyHit = {}
+    restoreAllFarmerHitboxes()
+
+    hitboxThread = task.spawn(function()
+        while isFarming do
+            if not isWaitingForEmpty then
+                for _, plr in ipairs(Players:GetPlayers()) do
+                    if not isProtected(plr) and plr.Character then
+                        local tHrp = plr.Character:FindFirstChild("HumanoidRootPart")
+                        local tHum = plr.Character:FindFirstChildOfClass("Humanoid")
+                        if tHrp and tHum and tHum.Health > 0 then
+                            local pos = tHrp.Position
+                            local inBox = false
+                            local boxCenterX = CONFIG_Farmer.GymCenter.X + CONFIG_Farmer.ShiftX
+
+                            if math.abs(pos.X - boxCenterX) <= (CONFIG_Farmer.GymX / 2) and
+                               math.abs(pos.Z - CONFIG_Farmer.GymCenter.Z) <= (CONFIG_Farmer.GymZ / 2) then
+                                inBox = true
+                            end
+
+                            if inBox then
+                                expandFarmerHitbox(plr)
+                            else
+                                restoreFarmerHitbox(plr)
+                            end
+                        end
+                    end
+                end
+            end
+            task.wait(0.1)
+        end
+    end)
+
+    farmThread = task.spawn(function()
+        while isFarming do
+            if not isWaitingForEmpty and tick() >= waitUntilTime then
+                local myChar = LocalPlayer.Character
+                local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+
+                if myHrp then
+                    local validTargets = {}
+                    for _, plr in ipairs(Players:GetPlayers()) do
+                        if not isProtected(plr) and plr.Character then
+                            local tHrp = plr.Character:FindFirstChild("HumanoidRootPart")
+                            local tHum = plr.Character:FindFirstChildOfClass("Humanoid")
+
+                            if tHrp and tHum and tHum.Health > 0 then
+                                local pos = tHrp.Position
+                                local inBox = false
+                                local boxCenterX = CONFIG_Farmer.GymCenter.X + CONFIG_Farmer.ShiftX
+
+                                if math.abs(pos.X - boxCenterX) <= (CONFIG_Farmer.GymX / 2) and
+                                   math.abs(pos.Z - CONFIG_Farmer.GymCenter.Z) <= (CONFIG_Farmer.GymZ / 2) then
+                                    inBox = true
+                                end
+
+                                if inBox and not recentlyHit[plr] then
+                                    table.insert(validTargets, plr)
+                                end
+                            end
+                        end
+                    end
+
+                    if #validTargets > 0 then
+                        local chosen = validTargets[math.random(1, #validTargets)]
+                        local tHrp = chosen.Character:FindFirstChild("HumanoidRootPart")
+
+                        if tHrp then
+                            statusText = "Status: Hitting " .. chosen.Name
+
+                            local dest = tHrp.Position - (tHrp.CFrame.LookVector * CONFIG_Farmer.TeleportOffset)
+                            myHrp.CFrame = CFrame.lookAt(dest, tHrp.Position)
+                            myHrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+
+                            lastGrabSpot = myHrp.CFrame
+
+                            task.wait(0.13)
+
+                            farmerClick()
+
+                            recentlyHit[chosen] = true
+                            task.delay(1, function()
+                                recentlyHit[chosen] = nil
+                            end)
+                        end
+                    else
+                        statusText = "Status: No targets in gym..."
+                    end
+                end
+            end
+            task.wait(1 / CONFIG_Farmer.ClickCPS)
+        end
+    end)
+end
+
+local function stopFarm()
+    isFarming = false
+    isWaitingForEmpty = false
+    waitUntilTime = 0
+    if farmThread then
+        pcall(function() task.cancel(farmThread) end)
+        farmThread = nil
+    end
+    if hitboxThread then
+        pcall(function() task.cancel(hitboxThread) end)
+        hitboxThread = nil
+    end
+    recentlyHit = {}
+
+    task.wait(0.1)
+    restoreAllFarmerHitboxes()
+
+    statusText = "Status: Idle"
+end
+
+local grabConnection
+local function setupGrabListener()
+    if grabConnection then grabConnection:Disconnect() end
+    grabConnection = LocalPlayer:GetAttributeChangedSignal("GrabPower"):Connect(function()
+        if not isFarming then return end
+        local grabPower = LocalPlayer:GetAttribute("GrabPower") or 0
+
+        if grabPower >= 100 and not isWaitingForEmpty then
+            isWaitingForEmpty = true
+            restoreAllFarmerHitboxes()
+
+            if lastGrabSpot then
+                local myChar = LocalPlayer.Character
+                local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+                if myHrp then
+                    myHrp.CFrame = lastGrabSpot
+                    myHrp.AssemblyLinearVelocity = Vector3.new(0, -1, 0)
+                end
+            end
+            statusText = "Status: Grab Full! Waiting..."
+        end
+
+        if grabPower <= 0 and isWaitingForEmpty then
+            isWaitingForEmpty = false
+            waitUntilTime = tick() + CONFIG_Farmer.WaitAfterGrab
+            statusText = "Status: Finishing grab animation..."
+        end
+    end)
+end
+
+task.spawn(function()
+    while true do
+        task.wait(0.2)
+        if isFarming then
+            local grabPower = LocalPlayer:GetAttribute("GrabPower") or 0
+            if grabPower >= 100 and not isWaitingForEmpty then
+                isWaitingForEmpty = true
+                restoreAllFarmerHitboxes()
+                if lastGrabSpot then
+                    local myChar = LocalPlayer.Character
+                    local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+                    if myHrp then
+                        myHrp.CFrame = lastGrabSpot
+                        myHrp.AssemblyLinearVelocity = Vector3.new(0, -1, 0)
+                    end
+                end
+                statusText = "Status: Grab Full! Waiting..."
+            end
+        end
+    end
+end)
+
+task.spawn(function()
+    while true do
+        task.wait(0.5)
+        if farmerStatusLabel and farmerStatusLabel.Set then
+            pcall(function() farmerStatusLabel:Set({ Title = "Live Status", Content = statusText }) end)
+        end
+    end
+end)
+
+UI_REFS.AutoFarm = CombatTab:CreateToggle({
+    Name = "Auto Farm Grab (Built-in Clicker)",
+    CurrentValue = false,
+    Callback = function(on)
+        if on then
+            local myChar = LocalPlayer.Character
+            local myHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+            if myHrp then lastGrabSpot = myHrp.CFrame end
+
+            startFarm()
+            setupGrabListener()
+            Rayfield:Notify({ Title = "Auto Farm", Content = "Started!", Duration = 3 })
+        else
+            if grabConnection then grabConnection:Disconnect() end
+            stopFarm()
+            Rayfield:Notify({ Title = "Auto Farm", Content = "Stopped.", Duration = 3 })
+        end
+    end,
+})
+
+-- ═══════════════ COMBAT TAB (PC Aura / Auto-Clicker Synced) ═══════════════
+CombatTab:CreateSection("PC Aura (Auto-Clicker Synced)")
+
+do
+    local pcAuraEnabled = false
+    local cps = 16
+    local auraRange = 15
+    local hitboxSize = 25
+    local hitboxVisibility = 1
+
+    local currentTarget = nil
+    local hitboxCache = {}
+    local clickerThread = nil
+    local clickerActive = false
+
+    local function isAlive(plr)
+        if not plr or not plr.Character then return false end
+        local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+        return hum ~= nil and hum.Health > 0
+    end
+
+    local function restoreHitbox(plr)
+        if not plr or not plr.Character then return end
+        local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+        local saved = hitboxCache[plr]
+        if hrp and saved then
+            pcall(function()
+                hrp.Size         = saved.Size
+                hrp.Transparency = saved.Transparency
+                hrp.Material     = saved.Material
+                hrp.CanCollide   = saved.CanCollide
+                hrp.Color        = saved.Color
+                hrp.Shape        = saved.Shape
+            end)
+        end
+        hitboxCache[plr] = nil
+    end
+
+    local function restoreAllHitboxes()
+        for plr in pairs(hitboxCache) do
+            restoreHitbox(plr)
+        end
+        currentTarget = nil
+    end
+
+    local function expandHitbox(plr)
+        if not plr or not plr.Character then return end
+        local hrp = plr.Character:FindFirstChild("HumanoidRootPart")
+        if not hrp then return end
+        if not hitboxCache[plr] then
+            hitboxCache[plr] = {
+                Size         = hrp.Size,
+                Transparency = hrp.Transparency,
+                Material     = hrp.Material,
+                CanCollide   = hrp.CanCollide,
+                Color        = hrp.Color,
+                Shape        = hrp.Shape,
+            }
+        end
+        pcall(function()
+            hrp.Size         = Vector3.new(hitboxSize, hitboxSize, hitboxSize)
+            hrp.Transparency = hitboxVisibility
+            hrp.Color        = Color3.fromRGB(255, 100, 100)
+            hrp.Material     = Enum.Material.Neon
+            hrp.CanCollide   = false
+            hrp.Shape        = Enum.PartType.Ball
+        end)
+    end
+
+    local function getClosestTarget()
+        local closest, closestDist = nil, math.huge
+        local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if not myHrp then return nil, math.huge end
+
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer and isAlive(plr) and not isProtected(plr) then
+                local tHrp = plr.Character:FindFirstChild("HumanoidRootPart")
+                if tHrp then
+                    local dist = (myHrp.Position - tHrp.Position).Magnitude
+                    if dist < closestDist then
+                        closest, closestDist = plr, dist
+                    end
+                end
+            end
+        end
+        return closest, closestDist
+    end
+
+    local function doViewportClick()
+        local cam = Workspace.CurrentCamera
+        if not cam then return end
+        local vp = cam.ViewportSize
+        local x = math.floor(vp.X / 2)
+        local y = math.floor(vp.Y / 2)
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
+        end)
+        task.wait(0.0001)
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
+        end)
+    end
+
+    local function startClicker()
+        if clickerThread then return end
+        clickerActive = true
+        clickerThread = task.spawn(function()
+            while clickerActive do
+                doViewportClick()
+                task.wait(1 / math.max(1, cps))
+            end
+            clickerThread = nil
+        end)
+    end
+
+    local function stopClicker()
+        clickerActive = false
+        if clickerThread then
+            pcall(function() task.cancel(clickerThread) end)
+            clickerThread = nil
+        end
+    end
+
+    RunService.RenderStepped:Connect(function()
+        if not pcAuraEnabled then return end
+
+        local target, dist = getClosestTarget()
+        local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+
+        if not myHrp or not target or dist > auraRange then
+            if currentTarget then
+                restoreAllHitboxes()
+            end
+            return
+        end
+
+        if currentTarget ~= target then
+            restoreAllHitboxes()
+            currentTarget = target
+        end
+        expandHitbox(target)
+    end)
+
+    UI_REFS.PCAura = CombatTab:CreateToggle({
+        Name = "PC Aura: OFF / ON (auto-enables Auto-Clicker)",
+        CurrentValue = false,
+        Callback = function(on)
+            pcAuraEnabled = on
+            if on then
+                startClicker()
+                Rayfield:Notify({
+                    Title = "PC Aura",
+                    Content = "Enabled. Auto-Clicker auto-enabled.",
+                    Duration = 4,
+                })
+            else
+                restoreAllHitboxes()
+                stopClicker()
+                Rayfield:Notify({
+                    Title = "PC Aura",
+                    Content = "Disabled; hitboxes restored. Auto-Clicker auto-disabled.",
+                    Duration = 3,
+                })
+            end
+        end,
+    })
+
+    CombatTab:CreateParagraph({
+        Title = "PC Aura",
+        Content = "Auto-attacks the closest player in range. Combines hitbox expand and autoclick for constant damage. Respects your whitelist/blacklist.",
+    })
+
+    UI_REFS.PCAuraCPS = CombatTab:CreateSlider({
+        Name = "PC Aura CPS",
+        Range = { 1, 20 },
+        Increment = 1,
+        Suffix = " CPS",
+        CurrentValue = cps,
+        Callback = function(v) cps = math.clamp(v, 1, 30) end,
+    })
+
+    UI_REFS.PCAuraRange = CombatTab:CreateSlider({
+        Name = "PC Aura Range",
+        Range = { 5, 20 },
+        Increment = 1,
+        Suffix = " studs",
+        CurrentValue = auraRange,
+        Callback = function(v) auraRange = v end,
+    })
+
+    CombatTab:CreateSlider({
+        Name = "PC Aura Hitbox Size",
+        Range = { 2, 35 },
+        Increment = 1,
+        Suffix = " studs",
+        CurrentValue = hitboxSize,
+        Callback = function(v) hitboxSize = v end,
+    })
+
+    CombatTab:CreateSlider({
+        Name = "PC Aura Hitbox Visibility",
+        Range = { 0, 1 },
+        Increment = 0.1,
+        Suffix = " transparency",
+        CurrentValue = hitboxVisibility,
+        Callback = function(v) hitboxVisibility = v end,
+    })
+end
+
+-- ═══════════════ COMBAT TAB (Defense) ═══════════════
+CombatTab:CreateSection("Defense (Force Field)")
+
+local isPushing = false
+RunService.Heartbeat:Connect(function()
+    if not FEATURE_CONFIG.ShieldEnabled or not LocalPlayer.Character then return end
+    local hrp = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+
+    local box = hrp:FindFirstChild("RepelShieldBox")
+    if not box then
+        box = Instance.new("Part")
+        box.Name = "RepelShieldBox"
+        box.Shape = Enum.PartType.Ball
+        box.Anchored = true
+        box.CanCollide = false
+        box.Material = Enum.Material.ForceField
+        box.Color = Color3.fromRGB(255, 50, 150)
+        box.Transparency = 0.7
+        box.Parent = hrp
+    end
+    box.Size = Vector3.new(FEATURE_CONFIG.ShieldSize * 2, FEATURE_CONFIG.ShieldSize * 2, FEATURE_CONFIG.ShieldSize * 2)
+    box.CFrame = hrp.CFrame
+
+    if isPushing then return end
+
+    for _, p in ipairs(Players:GetPlayers()) do
+        if not isProtected(p) and p.Character then
+            local tHRP = p.Character:FindFirstChild("HumanoidRootPart")
+            local tHum = p.Character:FindFirstChildOfClass("Humanoid")
+            if tHRP and tHum and tHum.Health > 0 then
+                local dist = (tHRP.Position - hrp.Position).Magnitude
+                if dist <= FEATURE_CONFIG.ShieldSize then
+                    isPushing = true
+                    local myLook = hrp.CFrame.LookVector
+                    local pushPos = hrp.Position + (myLook * (FEATURE_CONFIG.ShieldSize + FEATURE_CONFIG.ShieldPushDistance))
+                    task.spawn(function()
+                        performBringOne(p, pushPos)
+                        isPushing = false
+                    end)
+                    break
+                end
+            end
+        end
+    end
+end)
+
+UI_REFS.ForceField = CombatTab:CreateToggle({
+    Name = "Force Field (Anti-Hit)", CurrentValue = false,
+    Callback = function(on)
+        FEATURE_CONFIG.ShieldEnabled = on
+        if not on then
+            local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                local box = hrp:FindFirstChild("RepelShieldBox")
+                if box then box:Destroy() end
+            end
+        end
+        Rayfield:Notify({ Title = "Force Field", Content = on and "Enabled" or "Disabled", Duration = 2 })
+    end,
+})
+
+CombatTab:CreateSlider({
+    Name = "Force Field Size", Range = { 5, 50 }, Increment = 1, Suffix = " studs", CurrentValue = 15,
+    Callback = function(v) FEATURE_CONFIG.ShieldSize = v end,
+})
+
+CombatTab:CreateSlider({
+    Name = "Force Field Push Distance", Range = { 1, 20 }, Increment = 1, Suffix = " studs", CurrentValue = 4,
+    Callback = function(v) FEATURE_CONFIG.ShieldPushDistance = v end,
+})
+
+--═══════════════════════════════════════════════════════════════════
+-- Anti Grab (with Bad Zone Watch)
+--═══════════════════════════════════════════════════════════════════
+do
+    local antiGrabEnabled = false
+    local antiGrabDelay = 0.2
+    local antiGrabConns = {}
+
+    local _badZoneCFrame = CFrame.new(
+        50.6816101, 3.70000315, 117.850357,
+        -0.69541502, -2.31521002e-09, -0.71860832,
+        2.70699267e-08, 1, -2.94180325e-08,
+        0.71860832, -3.99104181e-08, -0.69541502
+    )
+    local _badZonePos = _badZoneCFrame.Position
+    local _lastSafePos = nil
+    local _badZoneConn = nil
+
+    local function _arc_resetState()
+    end
+
+    local function _startBadZoneWatch()
+        if _badZoneConn then return end
+        _badZoneConn = RunService.Heartbeat:Connect(function()
+            if not antiGrabEnabled then return end
+            local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if not hrp then return end
+            local dist = (hrp.Position - _badZonePos).Magnitude
+            if dist <= 10 then
+                if _lastSafePos then
+                    hrp.CFrame = _lastSafePos
+                    hrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+                    _arc_resetState()
+                end
+            else
+                _lastSafePos = hrp.CFrame
+            end
+        end)
+    end
+
+    local function _stopBadZoneWatch()
+        if _badZoneConn then
+            _badZoneConn:Disconnect()
+            _badZoneConn = nil
+        end
+    end
+
+    local function setupAntiGrab(char)
+        local hum = char:WaitForChild("Humanoid", 10)
+        local hrp = char:WaitForChild("HumanoidRootPart", 10)
+        if not hum or not hrp then return end
+
+        table.insert(antiGrabConns, hum:GetPropertyChangedSignal("PlatformStand"):Connect(function()
+            if not antiGrabEnabled then return end
+            if hum.PlatformStand then
+                local originalPos = hrp.Position
+                _arc_resetState()
+                pcall(function()
+                    if EventTeleportEvent then
+                        EventTeleportEvent:FireServer()
+                    end
+                end)
+                task.delay(antiGrabDelay, function()
+                    local currentHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                    if currentHrp then
+                        currentHrp.CFrame = CFrame.new(originalPos)
+                    end
+                    _arc_resetState()
+                end)
+            end
+        end))
+    end
+
+    local function clearAntiGrabConns()
+        for _, c in ipairs(antiGrabConns) do
+            pcall(function() c:Disconnect() end)
+        end
+        antiGrabConns = {}
+    end
+
+    LocalPlayer.CharacterAdded:Connect(function(newChar)
+        _lastSafePos = nil
+        task.wait(0.3)
+        if antiGrabEnabled then
+            task.spawn(setupAntiGrab, newChar)
+        end
+    end)
+
+    if LocalPlayer.Character then
+        task.spawn(setupAntiGrab, LocalPlayer.Character)
+    end
+
+    CombatTab:CreateToggle({
+        Name = "Anti Grab (Bad Zone)",
+        CurrentValue = false,
+        Flag = "AntiGrabBadZone",
+        Callback = function(on)
+            antiGrabEnabled = on
+            if on then
+                clearAntiGrabConns()
+                if LocalPlayer.Character then
+                    task.spawn(setupAntiGrab, LocalPlayer.Character)
+                end
+                _startBadZoneWatch()
+                Rayfield:Notify({ Title = "Anti Grab", Content = "Bad Zone enabled", Duration = 2 })
+            else
+                clearAntiGrabConns()
+                _stopBadZoneWatch()
+                Rayfield:Notify({ Title = "Anti Grab", Content = "Bad Zone disabled", Duration = 2 })
+            end
+        end,
+    })
+
+    CombatTab:CreateSlider({
+        Name = "Anti Grab Bad Zone Delay",
+        Range = { 0, 2 },
+        Increment = 0.05,
+        Suffix = " sec",
+        CurrentValue = 0.2,
+        Flag = "AntiGrabBadZoneDelay",
+        Callback = function(v) antiGrabDelay = v end,
+    })
+
+    CombatTab:CreateParagraph({
+        Title = "Anti Grab (Bad Zone)",
+        Content = "Fires EventTeleportEvent on PlatformStand then snaps back after the delay. Also watches the bad-zone CFrame and pulls you back to last safe position if you get within 10 studs.",
+    })
+end
+
+--═══════════════════════════════════════════════════════════════════
+-- Auto Block
+--═══════════════════════════════════════════════════════════════════
+do
+    local autoBlockEnabled = false
+    local autoBlockThread = nil
+
+    local function startAutoBlock()
+        if autoBlockThread then return end
+        autoBlockThread = task.spawn(function()
+            while autoBlockEnabled do
+                pcall(function()
+                    local combatService = ReplicatedStorage:FindFirstChild("Packages")
+                        and ReplicatedStorage.Packages:FindFirstChild("Knit")
+                        and ReplicatedStorage.Packages.Knit:FindFirstChild("Services")
+                        and ReplicatedStorage.Packages.Knit.Services:FindFirstChild("CombatService")
+                    if combatService then
+                        local rf = combatService:FindFirstChild("RF")
+                        if rf and rf:FindFirstChild("y") then
+                            rf.y:InvokeServer(true)
+                        end
+                    end
+                end)
+                task.wait(1)
+            end
+            autoBlockThread = nil
+        end)
+    end
+
+    CombatTab:CreateToggle({
+        Name = "Auto Block",
+        CurrentValue = false,
+        Callback = function(on)
+            autoBlockEnabled = on
+            if on then
+                startAutoBlock()
+                Rayfield:Notify({ Title = "Auto Block", Content = "Enabled", Duration = 3 })
+            else
+                Rayfield:Notify({ Title = "Auto Block", Content = "Disabled", Duration = 3 })
+            end
+        end,
+    })
+
+    CombatTab:CreateParagraph({
+        Title = "Auto Block",
+        Content = "Spams the block remote every second while enabled. Keeps your guard up so incoming hits slow health loss less.",
+    })
+end
+
+--═══════════════════════════════════════════════════════════════════
+-- No Slow
+--═══════════════════════════════════════════════════════════════════
+do
+    local noSlowEnabled = false
+
+    RunService.Heartbeat:Connect(function()
+        if not noSlowEnabled then return end
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum and hum.WalkSpeed ~= 16 then
+            hum.WalkSpeed = 16
+        end
+    end)
+
+    CombatTab:CreateToggle({
+        Name = "No Slow",
+        CurrentValue = false,
+        Callback = function(on)
+            noSlowEnabled = on
+            Rayfield:Notify({ Title = "No Slow", Content = on and "Enabled" or "Disabled", Duration = 3 })
+        end,
+    })
+
+    CombatTab:CreateParagraph({
+        Title = "No Slow",
+        Content = "Keeps WalkSpeed at 16 while enabled. Catches slows from getting hit, grabbed, or stunned. Does not fix freezes or pure server-side speed locks.",
+    })
+end
+
+--═══════════════════════════════════════════════════════════════════
+-- Death TP
+--═══════════════════════════════════════════════════════════════════
+do
+    local deathTpEnabled = false
+    local lastDeathPos = nil
+    local deathTpConns = {}
+
+    local function setupDeathTp(char)
+        local hrp = char:WaitForChild("HumanoidRootPart", 10)
+        local hum = char:WaitForChild("Humanoid", 10)
+        if not hrp or not hum then return end
+
+        table.insert(deathTpConns, hum.Died:Connect(function()
+            if deathTpEnabled then
+                lastDeathPos = hrp.CFrame
+            end
+        end))
+    end
+
+    local function clearDeathConns()
+        for _, c in ipairs(deathTpConns) do
+            pcall(function() c:Disconnect() end)
+        end
+        deathTpConns = {}
+    end
+
+    LocalPlayer.CharacterAdded:Connect(function(newChar)
+        task.wait(0.3)
+        if deathTpEnabled and lastDeathPos then
+            local hrp = newChar:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                pcall(function() hrp.CFrame = lastDeathPos end)
+            end
+        end
+        task.spawn(setupDeathTp, newChar)
+    end)
+
+    if LocalPlayer.Character then
+        task.spawn(setupDeathTp, LocalPlayer.Character)
+    end
+
+    CombatTab:CreateToggle({
+        Name = "Death TP",
+        CurrentValue = false,
+        Flag = "DeathTP",
+        Callback = function(on)
+            deathTpEnabled = on
+            if not on then
+                lastDeathPos = nil
+                clearDeathConns()
+                if LocalPlayer.Character then
+                    task.spawn(setupDeathTp, LocalPlayer.Character)
+                end
+            end
+            Rayfield:Notify({
+                Title = "Death TP",
+                Content = on and "Enabled — respawn at death spot" or "Disabled",
+                Duration = 2
+            })
+        end,
+    })
+
+    CombatTab:CreateParagraph({
+        Title = "Death TP",
+        Content = "Saves your exact position the moment you die, then teleports you back to that spot on respawn. Useful for getting back into a fight quickly.",
+    })
+end
+
+--═══════════════════════════════════════════════════════════════════
+-- Anti Ragdoll
+--═══════════════════════════════════════════════════════════════════
+do
+    local knockdown = {
+        [Enum.HumanoidStateType.Ragdoll] = true,
+        [Enum.HumanoidStateType.FallingDown] = true,
+        [Enum.HumanoidStateType.Physics] = true,
+    }
+    local RETURN_DELAY = 0.025
+    local RETURN_LOCK_SECONDS = 1.1
+    local COOLDOWN = 2.0
+    local SAFE_AGE = 2.0
+
+    local enabled, alive = false, true
+    local character, humanoid, root
+    local charConnections = {}
+    local revision = 0
+    local inRecovery = false
+    local recoveryGeneration = 0
+    local returnCFrame = nil
+    local returnCharacter = nil
+    local returnUntil = 0
+    local returnBegin = 0
+    local safeCFrame, safeAt = nil, -math.huge
+    local lastRequest = -math.huge
+    local sampled = 0
+
+    local function getEvent()
+        return EventTeleportEvent
+    end
+
+    local function stopReturn()
+        recoveryGeneration += 1
+        inRecovery = false
+        returnCFrame, returnCharacter = nil, nil
+        returnUntil, returnBegin = 0, 0
+    end
+
+    local function detach()
+        stopReturn()
+        for _, conn in ipairs(charConnections) do
+            conn:Disconnect()
+        end
+        table.clear(charConnections)
+        character, humanoid, root = nil, nil, nil
+        safeCFrame, safeAt = nil, -math.huge
+        sampled = 0
+    end
+
+    local function validForReturn(c)
+        return alive and enabled and c == LocalPlayer.Character and c == character
+            and returnCharacter == c and c.Parent
+            and humanoid and humanoid.Parent and humanoid.Health > 0
+            and root and root.Parent
+    end
+
+    local function forceReturn()
+        if not inRecovery or not returnCFrame then return end
+        local c = returnCharacter
+        if not validForReturn(c) then
+            stopReturn()
+            return
+        end
+
+        local now = os.clock()
+        if now >= returnUntil then
+            stopReturn()
+            return
+        end
+        if now < returnBegin then return end
+
+        pcall(function()
+            c:PivotTo(returnCFrame)
+            root.AssemblyLinearVelocity = Vector3.zero
+            root.AssemblyAngularVelocity = Vector3.zero
+        end)
+    end
+
+    local function rememberGrounded()
+        if not enabled or inRecovery or not character or not humanoid or not root
+            or LocalPlayer.Character ~= character or humanoid.Health <= 0 then
+            return
+        end
+        if humanoid.PlatformStand or humanoid.Sit or root.Anchored then return end
+        if knockdown[humanoid:GetState()] or humanoid.FloorMaterial == Enum.Material.Air then return end
+        if root.Position.Y < workspace.FallenPartsDestroyHeight + 35 then return end
+        if root.AssemblyLinearVelocity.Magnitude > 75 then return end
+        safeCFrame, safeAt = character:GetPivot(), os.clock()
+    end
+
+    local function recover(c, h, r, currentRevision)
+        if not enabled or not alive or inRecovery or c ~= LocalPlayer.Character
+            or h.Health <= 0 or r.Anchored then
+            return
+        end
+        if h.PlatformStand or h.Sit then return end
+        local now = os.clock()
+        if now - lastRequest < COOLDOWN then return end
+        local destination = safeCFrame
+        if not destination or now - safeAt > SAFE_AGE then return end
+        local event = getEvent()
+        if not event then return end
+        lastRequest = now
+        inRecovery = true
+        recoveryGeneration += 1
+        local thisGeneration = recoveryGeneration
+        returnCFrame, returnCharacter = destination, c
+        returnBegin = now + RETURN_DELAY
+        returnUntil = now + RETURN_LOCK_SECONDS
+
+        local ok = pcall(function()
+            event:FireServer()
+        end)
+        if not ok then
+            stopReturn()
+            return
+        end
+        task.delay(RETURN_DELAY, function()
+            if currentRevision ~= revision or thisGeneration ~= recoveryGeneration then return end
+            forceReturn()
+            if validForReturn(c) and not h.PlatformStand and not h.Sit then
+                pcall(function()
+                    h:ChangeState(Enum.HumanoidStateType.GettingUp)
+                end)
+            end
+        end)
+    end
+
+    local function attachCharacter(c)
+        if not enabled or not c or c ~= LocalPlayer.Character then return end
+        revision += 1
+        local mine = revision
+        detach()
+        local h = c:FindFirstChildOfClass("Humanoid") or c:WaitForChild("Humanoid", 10)
+        local r = c:FindFirstChild("HumanoidRootPart") or c:WaitForChild("HumanoidRootPart", 10)
+        if not enabled or mine ~= revision or c ~= LocalPlayer.Character or not h or not r then return end
+        character, humanoid, root = c, h, r
+        rememberGrounded()
+        table.insert(charConnections, h.StateChanged:Connect(function(_, newState)
+            if mine ~= revision or not enabled then return end
+            if knockdown[newState] then
+                recover(c, h, r, mine)
+            end
+        end))
+        if knockdown[h:GetState()] then
+            recover(c, h, r, mine)
+        end
+    end
+
+    LocalPlayer.CharacterAdded:Connect(function(c)
+        task.wait(0.3)
+        if enabled then
+            task.spawn(attachCharacter, c)
+        end
+    end)
+
+    RunService.RenderStepped:Connect(forceReturn)
+
+    RunService.Heartbeat:Connect(function(dt)
+        forceReturn()
+        if not alive or not enabled or inRecovery then return end
+        sampled += dt
+        if sampled < 0.06 then return end
+        sampled = 0
+        rememberGrounded()
+    end)
+
+    CombatTab:CreateToggle({
+        Name = "Anti Ragdoll",
+        CurrentValue = false,
+        Flag = "AntiRagdoll",
+        Callback = function(on)
+            enabled = on
+            revision += 1
+            detach()
+            if enabled and LocalPlayer.Character then
+                task.spawn(attachCharacter, LocalPlayer.Character)
+            end
+            Rayfield:Notify({ Title = "Anti Ragdoll", Content = on and "Enabled" or "Disabled", Duration = 2 })
+        end,
+    })
+
+    CombatTab:CreateParagraph({
+        Title = "Anti Ragdoll",
+        Content = "Detects Ragdoll / FallingDown / Physics states, fires EventTeleportEvent, and snaps you back to your last safe grounded position. 2s cooldown between recoveries.",
+    })
+end
+
+-- ═══════════════ MOVEMENT TAB ═══════════════
+MovementTab:CreateSection("TP Walk")
+MovementTab:CreateSlider({
+    Name = "TP Walk Step", Range = { 0.1, 5 }, Increment = 0.1, Suffix = " studs/frame",
+    CurrentValue = FEATURE_CONFIG.tpWalkSpeed,
+    Callback = function(v) FEATURE_CONFIG.tpWalkSpeed = v end,
+})
+UI_REFS.TPWalk = MovementTab:CreateToggle({
+    Name = "TP Walk", CurrentValue = false,
+    Callback = function(on) FEATURE_CONFIG.tpWalkEnabled = on; Rayfield:Notify({ Title = "TP Walk", Content = on and "Enabled" or "Disabled", Duration = 2 }) end,
+})
+
+MovementTab:CreateSection("Follow")
+MovementTab:CreateInput({
+    Name = "Follow Target", PlaceholderText = "Player name",
+    CurrentValue = "", RemoveTextAfterFocusLost = false,
+    Callback = function(txt) FEATURE_CONFIG.followTarget = txt end,
+})
+MovementTab:CreateSlider({
+    Name = "Follow Distance", Range = { 2, 25 }, Increment = 1, Suffix = " studs",
+    CurrentValue = FEATURE_CONFIG.followDistance, Callback = function(v) FEATURE_CONFIG.followDistance = v end,
+})
+UI_REFS.Follow = MovementTab:CreateToggle({
+    Name = "Follow", CurrentValue = false,
+    Callback = function(on)
+        FEATURE_CONFIG.followEnabled = on
+        if on then Rayfield:Notify({ Title = "Follow", Content = "Following", Duration = 2 }) else Rayfield:Notify({ Title = "Follow", Content = "Stopped", Duration = 2 }) end
+    end,
+})
+
+-- ═══════════════ PAZ ORBITTER ═══════════════
+MovementTab:CreateSection("Paz Orbitter")
+
+local orbiting = false
+local orbitSpeed = 5
+local orbitRadius = 3
+local orbitConnection = nil
+local currentOrbitTarget = nil
+local orbitHrp = nil
+
+local function findPlayerByPartial(input)
+    if input == nil or input == "" then return nil end
+    local lowerInput = string.lower(input)
+    for _, p in pairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then
+            local name = string.lower(p.Name)
+            local display = string.lower(p.DisplayName)
+            if string.find(name, lowerInput, 1, true) or string.find(display, lowerInput, 1, true) then
+                return p
+            end
+        end
+    end
+    return nil
+end
+
+local function getTargetRootPart(targetPlayer)
+    if targetPlayer and targetPlayer.Character then
+        return targetPlayer.Character:FindFirstChild("HumanoidRootPart")
+    end
+    return nil
+end
+
+local function updateTargetFromInput(inputText)
+    local targetPlayer = findPlayerByPartial(inputText)
+    if targetPlayer then
+        local rootPart = getTargetRootPart(targetPlayer)
+        if rootPart then
+            currentOrbitTarget = rootPart
+            return true
+        end
+    end
+    currentOrbitTarget = nil
+    return false
+end
+
+local function startOrbitLoop()
+    if orbitConnection then orbitConnection:Disconnect() end
+    orbitConnection = RunService.RenderStepped:Connect(function()
+        if not orbiting then return end
+        if not orbitHrp or not orbitHrp.Parent then
+            orbiting = false
+            if orbitConnection then orbitConnection:Disconnect() end
+            return
+        end
+        if not currentOrbitTarget or not currentOrbitTarget.Parent then
+            orbiting = false
+            if orbitConnection then orbitConnection:Disconnect() end
+            return
+        end
+        local angle = tick() * orbitSpeed
+        local offset = Vector3.new(math.cos(angle) * orbitRadius, 0, math.sin(angle) * orbitRadius)
+        local orbitPos = currentOrbitTarget.Position + offset
+        orbitHrp.CFrame = CFrame.lookAt(orbitPos, currentOrbitTarget.Position)
+
+        local targetHumanoid = currentOrbitTarget.Parent:FindFirstChild("Humanoid")
+        if targetHumanoid then
+            Workspace.CurrentCamera.CameraSubject = targetHumanoid
+        end
+    end)
+end
+
+local function stopOrbit()
+    orbiting = false
+    if orbitConnection then
+        orbitConnection:Disconnect()
+        orbitConnection = nil
+    end
+    local myChar = LocalPlayer.Character
+    if myChar then
+        Workspace.CurrentCamera.CameraSubject = myChar:FindFirstChild("Humanoid")
+    end
+    Rayfield:Notify({ Title = "Orbit", Content = "Stopped", Duration = 2 })
+end
+
+local targetInput = MovementTab:CreateInput({
+    Name = "Orbit Target",
+    PlaceholderText = "Enter username or display name",
+    CurrentValue = "",
+    RemoveTextAfterFocusLost = false,
+    Callback = function(txt) updateTargetFromInput(txt) end,
+})
+
+MovementTab:CreateSlider({
+    Name = "Orbit Distance (Radius)", Range = { 1, 12 }, Increment = 1, Suffix = " studs",
+    CurrentValue = orbitRadius, Callback = function(val) orbitRadius = val end,
+})
+
+UI_REFS.Orbit = MovementTab:CreateToggle({
+    Name = "Paz Orbitter", CurrentValue = false,
+    Callback = function(state)
+        orbiting = state
+        if orbiting then
+            local myChar = LocalPlayer.Character
+            orbitHrp = myChar and myChar:FindFirstChild("HumanoidRootPart")
+
+            if not currentOrbitTarget or not currentOrbitTarget.Parent then
+                if targetInput and targetInput.Text ~= "" then
+                    updateTargetFromInput(targetInput.Text)
+                end
+            end
+
+            if currentOrbitTarget and currentOrbitTarget.Parent and orbitHrp then
+                startOrbitLoop()
+                Rayfield:Notify({ Title = "Orbit", Content = "Started", Duration = 2 })
+            else
+                orbiting = false
+                Rayfield:Notify({ Title = "Orbit", Content = "No valid target found.", Duration = 2 })
+            end
+        else
+            stopOrbit()
+        end
+    end,
+})
+
+LocalPlayer.CharacterAdded:Connect(function(char)
+    orbitHrp = char:WaitForChild("HumanoidRootPart")
+    if orbiting then startOrbitLoop() end
+end)
+
+-- ═══════════════ HIT TP ═══════════════
+MovementTab:CreateSection("Hit TP")
+
+MovementTab:CreateInput({
+    Name = "X Coordinate", PlaceholderText = "0", CurrentValue = "0", RemoveTextAfterFocusLost = false,
+    Callback = function(txt) local v = tonumber(txt); if v then FEATURE_CONFIG.hitTPPosition = Vector3.new(v, FEATURE_CONFIG.hitTPPosition.Y, FEATURE_CONFIG.hitTPPosition.Z) end end,
+})
+MovementTab:CreateInput({
+    Name = "Y Coordinate", PlaceholderText = "10", CurrentValue = "10", RemoveTextAfterFocusLost = false,
+    Callback = function(txt) local v = tonumber(txt); if v then FEATURE_CONFIG.hitTPPosition = Vector3.new(FEATURE_CONFIG.hitTPPosition.X, v, FEATURE_CONFIG.hitTPPosition.Z) end end,
+})
+MovementTab:CreateInput({
+    Name = "Z Coordinate", PlaceholderText = "0", CurrentValue = "0", RemoveTextAfterFocusLost = false,
+    Callback = function(txt) local v = tonumber(txt); if v then FEATURE_CONFIG.hitTPPosition = Vector3.new(FEATURE_CONFIG.hitTPPosition.X, FEATURE_CONFIG.hitTPPosition.Y, v) end end,
+})
+MovementTab:CreateSlider({
+    Name = "Anti Hit Delay", Range = { 0.1, 5 }, Increment = 0.1, Suffix = " sec",
+    CurrentValue = FEATURE_CONFIG.hitTPDelay, Callback = function(v) FEATURE_CONFIG.hitTPDelay = v end,
+})
+UI_REFS.HitTP = MovementTab:CreateToggle({
+    Name = "Anti Hit (Hit tp)", CurrentValue = false,
+    Callback = function(on) FEATURE_CONFIG.hitTPEnabled = on; Rayfield:Notify({ Title = "Hit TP", Content = on and "Enabled" or "Disabled", Duration = 2 }) end,
+})
+MovementTab:CreateButton({
+    Name = "Teleport to Coordinates Now",
+    Callback = function()
+        local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            hrp.CFrame = CFrame.new(FEATURE_CONFIG.hitTPPosition)
+            Rayfield:Notify({ Title = "Hit TP", Content = "Teleported.", Duration = 2 })
+        else
+            Rayfield:Notify({ Title = "Hit TP", Content = "Character not ready.", Duration = 2 })
+        end
+    end,
+})
+
+-- ═══════════════ MOVEMENT & HIT TP LOOP ═══════════════
+local lastHealth = nil
+local lastCFrame = nil
+
+RunService.Heartbeat:Connect(function(delta)
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hum or not hrp then return end
+
+    if FEATURE_CONFIG.tpWalkEnabled and hum.MoveDirection.Magnitude > 0 then
+        hrp.CFrame = hrp.CFrame + hum.MoveDirection * FEATURE_CONFIG.tpWalkSpeed
+    end
+
+    if FEATURE_CONFIG.followEnabled and FEATURE_CONFIG.followTarget ~= "" then
+        local targetPlayer = findPlayerByPartial(FEATURE_CONFIG.followTarget)
+        if targetPlayer and targetPlayer.Character then
+            local tHrp = targetPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if tHrp then
+                local dest = tHrp.Position - tHrp.CFrame.LookVector * FEATURE_CONFIG.followDistance
+                hrp.CFrame = CFrame.lookAt(hrp.Position:Lerp(Vector3.new(dest.X, tHrp.Position.Y, dest.Z), math.clamp(delta * 5, 0, 1)), tHrp.Position)
+            end
+        end
+    end
+
+    if FEATURE_CONFIG.hitTPEnabled then
+        if lastHealth == nil then
+            lastHealth = hum.Health
+            lastCFrame = hrp.CFrame
+        elseif hum.Health < lastHealth then
+            local savedCFrame = lastCFrame
+            hrp.CFrame = savedCFrame + Vector3.new(0, 5, 0) + (-savedCFrame.LookVector * 12)
+            task.delay(FEATURE_CONFIG.hitTPDelay, function()
+                if LocalPlayer.Character == char then
+                    local curHrp = char:FindFirstChild("HumanoidRootPart")
+                    if curHrp then curHrp.CFrame = savedCFrame end
+                end
+            end)
+        else
+            lastCFrame = hrp.CFrame
+        end
+        lastHealth = hum.Health
+    end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function()
+    lastHealth = nil
+    lastCFrame = nil
+end)
+
+-- ═══════════════ FUN FEATURES TAB ═══════════════
+local requestPrompt = ReplicatedStorage:FindFirstChild("RequestPrompt")
+local AnnouncementRequest = ReplicatedStorage:FindFirstChild("AnnouncementRequest")
+local StopCarryRemote = ReplicatedStorage:FindFirstChild("StopCarry")
+
+FunTab:CreateSection("YouTube Music Player")
+FunTab:CreateButton({
+    Name = "Music Player V8 (Not by me but very cool script)",
+    Callback = function()
+        pcall(function()
+            loadstring(game:HttpGet(
+                "https://raw.githubusercontent.com/Dan41/Roblox-Scripts/refs/heads/main/Youtube%20Music%20Player/YoutubeMusicPlayer.lua",
+                true
+            ))()
+        end)
+    end,
+})
+
+FunTab:CreateSection("Toxic Chat Spam")
+
+local toxicMessages = {
+    "Pov: I was literally playing with one hand there | TFKV3",
+    "You are actually so ez it is funny | TFKV3",
+    "Oh my bad thought you was afk 🥀 | TFKV3",
+    "Hold that L bro you are ez | TFKV3",
+    "Im not even trying and ur still losing | TFKv3",
+    "Pov: you use TFK scripts 👑",
+}
+local toxicSpamActive = false
+local toxicSpamThread = nil
+
+local function sendToChat(msg)
+    pcall(function()
+        local defaultChat = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents")
+        local sayMessage = defaultChat and defaultChat:FindFirstChild("SayMessageRequest")
+        if sayMessage then sayMessage:FireServer(msg, "All"); return end
+    end)
+    pcall(function()
+        local chatEvents = ReplicatedStorage:FindFirstChild("ChatEvents")
+        local chatMessage = chatEvents and chatEvents:FindFirstChild("ChatMessage")
+        if chatMessage then chatMessage:FireServer(msg, "All"); return end
+    end)
+    pcall(function()
+        if TextChatService.ChatVersion == Enum.ChatVersion.TextChatService then
+            TextChatService.ChatInputBarConfiguration.TargetTextChannel:SendAsync(msg)
+        end
+    end)
+end
+
+FunTab:CreateToggle({
+    Name = "Toxic Chat",
+    CurrentValue = false,
+    Callback = function(on)
+        toxicSpamActive = on
+        if on then
+            if toxicSpamThread then task.cancel(toxicSpamThread) end
+            local msgIndex = 1
+            toxicSpamThread = task.spawn(function()
+                while toxicSpamActive do
+                    sendToChat(toxicMessages[msgIndex])
+                    msgIndex = msgIndex % #toxicMessages + 1
+                    task.wait(5)
+                end
+            end)
+            Rayfield:Notify({ Title = "Auto Toxic", Content = "Started – spamming every 5 seconds", Duration = 2 })
+        else
+            if toxicSpamThread then task.cancel(toxicSpamThread); toxicSpamThread = nil end
+            Rayfield:Notify({ Title = "Auto Toxic", Content = "Stopped", Duration = 2 })
+        end
+    end,
+})
+
+FunTab:CreateSection("TFK Hub GUIs")
+
+FunTab:CreateButton({
+    Name = "Open Selectable Carry Spam GUI",
+    Callback = function()
+        pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/papapap32/TFKCARRYSPAM/refs/heads/main/CARRY"))() end)
+    end,
+})
+FunTab:CreateButton({
+    Name = "Open Pet Animator GUI",
+    Callback = function()
+        pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/papapap32/PETANIMATOR/refs/heads/main/PET"))() end)
+    end,
+})
+FunTab:CreateButton({
+    Name = "Open Grabber GUI",
+    Callback = function()
+        pcall(function() loadstring(game:HttpGet("https://raw.githubusercontent.com/papapap32/Paz-Grab-Tracker-Omfg-blabla/refs/heads/main/Paz-Grab-Tracker"))() end)
+    end,
+})
+
+FunTab:CreateSection("Semi GodMode")
+
+local emoteFlag = false
+local emoteThread = nil
+local EMOTE_ANIM_ID = 134769837801223
+
+local function playEmote()
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+    local animator = hum:FindFirstChildOfClass("Animator")
+    if not animator then
+        animator = Instance.new("Animator")
+        animator.Parent = hum
+    end
+    local anim = Instance.new("Animation")
+    anim.AnimationId = "rbxassetid://" .. EMOTE_ANIM_ID
+    local track = animator:LoadAnimation(anim)
+    track:Play()
+end
+
+local function setEmoteSpam(on)
+    emoteFlag = on
+    if on then
+        if emoteThread then task.cancel(emoteThread) end
+        emoteThread = task.spawn(function()
+            while emoteFlag do
+                playEmote()
+                task.wait(3)
+            end
+        end)
+        Rayfield:Notify({ Title = "Emote Spam", Content = "Started! Playing emote every 3 seconds", Duration = 3 })
+    else
+        if emoteThread then task.cancel(emoteThread); emoteThread = nil end
+        Rayfield:Notify({ Title = "Emote Spam", Content = "Stopped!", Duration = 3 })
+    end
+end
+
+FunTab:CreateToggle({
+    Name = "Emote Godmode",
+    CurrentValue = false,
+    Callback = function(on) setEmoteSpam(on) end,
+})
+
+FunTab:CreateParagraph({
+    Title = "Information",
+    Content = "It basically keeps moving your character at a constant rate, very useful when fighting",
+})
+
+FunTab:CreateSection("Carrying Vulnerability")
+
+local carryName = ""
+local spamCarryEnabled = false
+local spamCarryThread = nil
+local stopCarrySpamEnabled = false
+local stopCarryThread2 = nil
+
+FunTab:CreateInput({
+    Name = "Carry Name",
+    PlaceholderText = "Enter carry name...",
+    RemoveTextAfterFocusLost = false,
+    CurrentValue = carryName,
+    Callback = function(txt)
+        carryName = txt
+        Rayfield:Notify({ Title = "Carry Name Updated", Content = "New carry name: " .. carryName, Duration = 2 })
+    end,
+})
+
+FunTab:CreateButton({
+    Name = "Request Everyone Once",
+    Callback = function()
+        if not requestPrompt then
+            Rayfield:Notify({ Title = "Error", Content = "RequestPrompt not found!", Duration = 3 })
+            return
+        end
+        local count = 0
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer then
+                pcall(function()
+                    requestPrompt:FireServer(70932517024004, carryName, plr, 0, 0.75, -1.5, 0, 0, 0)
+                    count = count + 1
+                end)
+            end
+        end
+        Rayfield:Notify({ Title = "Requests Sent", Content = "Sent to " .. count .. " players with name: " .. carryName, Duration = 3 })
+    end,
+})
+
+local function getCarryDelay()
+    return 0.2 - 0.199 * ((_G.CarrySpeed or 100) / 100)
+end
+
+FunTab:CreateToggle({
+    Name = "Spam Carry (Auto)",
+    CurrentValue = false,
+    Callback = function(on)
+        spamCarryEnabled = on
+        if on then
+            if not requestPrompt then
+                Rayfield:Notify({ Title = "Error", Content = "RequestPrompt not found!", Duration = 3 })
+                spamCarryEnabled = false
+                return
+            end
+            if spamCarryThread then task.cancel(spamCarryThread) end
+            spamCarryThread = task.spawn(function()
+                while spamCarryEnabled do
+                    for _, plr in ipairs(Players:GetPlayers()) do
+                        if not spamCarryEnabled then break end
+                        if plr ~= LocalPlayer and plr.Character then
+                            pcall(function()
+                                requestPrompt:FireServer(70932517024004, carryName, plr, 0, 0.75, -1.5, 0, 0, 0)
+                            end)
+                        end
+                    end
+                    task.wait(getCarryDelay())
+                end
+                spamCarryThread = nil
+            end)
+            Rayfield:Notify({ Title = "Spam Carry", Content = "Activated with name: " .. carryName, Duration = 2 })
+        else
+            if spamCarryThread then task.cancel(spamCarryThread); spamCarryThread = nil end
+            Rayfield:Notify({ Title = "Spam Carry", Content = "Deactivated", Duration = 2 })
+        end
+    end,
+})
+
+FunTab:CreateToggle({
+    Name = "Spam Stop Carry",
+    CurrentValue = false,
+    Callback = function(on)
+        stopCarrySpamEnabled = on
+        if on then
+            if not StopCarryRemote then
+                Rayfield:Notify({ Title = "Error", Content = "StopCarry not found!", Duration = 3 })
+                stopCarrySpamEnabled = false
+                return
+            end
+            if stopCarryThread2 then task.cancel(stopCarryThread2) end
+            stopCarryThread2 = task.spawn(function()
+                while stopCarrySpamEnabled do
+                    pcall(function() StopCarryRemote:FireServer() end)
+                    task.wait(0.01)
+                end
+                stopCarryThread2 = nil
+            end)
+            Rayfield:Notify({ Title = "Stop Carry", Content = "Activated", Duration = 2 })
+        else
+            if stopCarryThread2 then task.cancel(stopCarryThread2); stopCarryThread2 = nil end
+            Rayfield:Notify({ Title = "Stop Carry", Content = "Deactivated", Duration = 2 })
+        end
+    end,
+})
+
+FunTab:CreateSection("Announcement System")
+
+local announcementText = "Announce Here"
+
+FunTab:CreateInput({
+    Name = "Announcement Message",
+    PlaceholderText = "Type your message here...",
+    CurrentValue = announcementText,
+    RemoveTextAfterFocusLost = false,
+    Callback = function(text) announcementText = text end,
+})
+
+FunTab:CreateButton({
+    Name = "Send Announcement",
+    Callback = function()
+        if not AnnouncementRequest then
+            Rayfield:Notify({ Title = "Error", Content = "Remote not found.", Duration = 3 })
+            return
+        end
+        if announcementText == "" then
+            Rayfield:Notify({ Title = "Error", Content = "Message cannot be empty.", Duration = 3 })
+            return
+        end
+        pcall(function() AnnouncementRequest:FireServer(announcementText) end)
+        Rayfield:Notify({ Title = "Sent", Content = "Announcement: " .. announcementText, Duration = 3 })
+    end,
+})
+
+-- ═══════════════ KILL FARMING BOT TAB (Combined) ═══════════════
+do
+    local v2t = {
+        rushEnabled = false,
+        rushTarget = "",
+        autoKillTPEnabled = false,
+        autoKillTarget = "",
+        autoFarmPosition = "Front",
+        hitboxAuraEnabled = false,
+        hitboxDistance = 15,
+        hitboxSize = 20,
+    }
+
+    local hitboxCache = {}
+
+    local function f1t(input)
+        if not input or input == "" then return nil end
+        local lower = input:lower()
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer then
+                if p.Name:lower():sub(1, #lower) == lower then return p end
+                if p.DisplayName:lower():sub(1, #lower) == lower then return p end
+                if p.Name:lower():find(lower, 1, true) then return p end
+                if p.DisplayName:lower():find(lower, 1, true) then return p end
+            end
+        end
+        return nil
+    end
+    local f7t = f1t
+    local function getHumanoid(char) return char and char:FindFirstChildOfClass("Humanoid") end
+    local function getHumanoidRootPart(char) return char and char:FindFirstChild("HumanoidRootPart") end
+
+    KillFarmTab:CreateSection("Rush (Player Target)")
+    KillFarmTab:CreateInput({
+        Name = "Rush Target",
+        PlaceholderText = "Player username or display name",
+        CurrentValue = "",
+        RemoveTextAfterFocusLost = false,
+        Callback = function(txt) v2t.rushTarget = txt end,
+    })
+    KillFarmTab:CreateToggle({
+        Name = "Rush",
+        CurrentValue = false,
+        Callback = function(on)
+            v2t.rushEnabled = on
+            if on then
+                v2t.autoKillTPEnabled = false
+                FEATURE_CONFIG.tpWalkEnabled = false
+                FEATURE_CONFIG.followEnabled = false
+                if UI_REFS.TPWalk then UI_REFS.TPWalk:Set(false) end
+                if UI_REFS.Follow then UI_REFS.Follow:Set(false) end
+                if UI_REFS.Orbit then UI_REFS.Orbit:Set(false) end
+            end
+            Rayfield:Notify({ Title = "Rush", Content = on and "Rush started." or "Stopped.", Duration = 2 })
+        end,
+    })
+
+    KillFarmTab:CreateSection("Auto Farm Position (Player Target)")
+    KillFarmTab:CreateInput({
+        Name = "Kill Farm Target",
+        PlaceholderText = "Player username or display name",
+        CurrentValue = "",
+        RemoveTextAfterFocusLost = false,
+        Callback = function(txt) v2t.autoKillTarget = txt end,
+    })
+    KillFarmTab:CreateDropdown({
+        Name = "Auto Farm Position",
+        Options = { "Front", "Above" },
+        CurrentOption = { "Front" },
+        MultipleOptions = false,
+        Callback = function(sel)
+            if typeof(sel) == "table" then
+                v2t.autoFarmPosition = sel[1] or "Front"
+            else
+                v2t.autoFarmPosition = sel
+            end
+        end,
+    })
+    KillFarmTab:CreateToggle({
+        Name = "Kill Farm Bot",
+        CurrentValue = false,
+        Callback = function(on)
+            v2t.autoKillTPEnabled = on
+            if on then
+                v2t.rushEnabled = false
+            end
+            Rayfield:Notify({ Title = "Auto Farm", Content = on and "Moving." or "Disabled.", Duration = 2 })
+        end,
+    })
+
+    KillFarmTab:CreateSection("NPC Hitbox Aura")
+    KillFarmTab:CreateToggle({
+        Name = "NPC Hitbox Aura",
+        CurrentValue = false,
+        Callback = function(on)
+            v2t.hitboxAuraEnabled = on
+            if not on then
+                for part, saved in pairs(hitboxCache) do
+                    if part and part.Parent then
+                        pcall(function()
+                            part.Size = saved.Size
+                            part.Transparency = saved.Transparency
+                            part.Color = saved.Color
+                            part.Material = saved.Material
+                            part.CanCollide = saved.CanCollide
+                        end)
+                    end
+                    hitboxCache[part] = nil
+                end
+            end
+        end,
+    })
+    KillFarmTab:CreateSlider({
+        Name = "NPC Hitbox Range",
+        Range = { 5, 50 }, Increment = 1, Suffix = " studs", CurrentValue = 15,
+        Callback = function(v) v2t.hitboxDistance = v end,
+    })
+    KillFarmTab:CreateSlider({
+        Name = "NPC Hitbox Size",
+        Range = { 5, 50 }, Increment = 1, Suffix = " studs", CurrentValue = 20,
+        Callback = function(v) v2t.hitboxSize = v end,
+    })
+
+    KillFarmTab:CreateSection("Commands (Bot Control)")
+
+    local giveCommands = false
+    local flag8c = false
+    local flag9c = false
+    local instance10, connect9
+    local findFirstChild3
+    local connect11
+    local flag10c = false
+    local connect10
+
+    local function f18c()
+        local list = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer then table.insert(list, p.Name) end
+        end
+        if #list == 0 then table.insert(list, "No Players") end
+        return list
+    end
+
+    local function getRbxGeneral()
+        local channels = TextChatService:FindFirstChild("TextChannels")
+        return channels and channels:FindFirstChild("RBXGeneral")
+    end
+
+    local function f21c(msg)
+        local rbxGeneral = getRbxGeneral()
+        if rbxGeneral then rbxGeneral:SendAsync(msg) end
+    end
+
+    local function f19c()
+        if connect9 then connect9:Disconnect(); connect9 = nil end
+        flag8c = false
+        instance10 = nil
+    end
+
+    local function f23c()
+        if connect10 then connect10:Disconnect(); connect10 = nil end
+        flag10c = false
+    end
+
+    local function f20c()
+        f19c()
+        if connect10 then connect10:Disconnect(); connect10 = nil end
+        flag10c = true
+        connect10 = RunService.Heartbeat:Connect(function()
+            if not flag10c then
+                if connect10 then connect10:Disconnect() end
+                return
+            end
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then hrp.CFrame = CFrame.new(52, 20, 24) end
+            task.wait(0.01)
+        end)
+    end
+
+    local function f22c(input)
+        local lower = input:lower()
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer then
+                if p.Name:lower():sub(1, #lower) == lower then return p end
+                if p.DisplayName and p.DisplayName:lower():sub(1, #lower) == lower then return p end
+                if p.Name:lower():find(lower, 1, true) then return p end
+                if p.DisplayName and p.DisplayName:lower():find(lower, 1, true) then return p end
+            end
+        end
+        return nil
+    end
+
+    local function f24c(targetPlayer)
+        f23c()
+        if not targetPlayer or not targetPlayer.Character then return false end
+        f19c()
+        flag8c = true
+        instance10 = targetPlayer
+        connect9 = RunService.Heartbeat:Connect(function()
+            if not flag8c or not instance10 then
+                if connect9 then connect9:Disconnect() end
+                return
+            end
+            if not instance10.Parent then f19c(); return end
+            local char = instance10.Character
+            if not char then return end
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health <= 0 then
+                local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                if myHrp then myHrp.CFrame = CFrame.new(52, 20, 24) end
+                return
+            end
+            local targetHrp = char:FindFirstChild("HumanoidRootPart")
+            local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+            if targetHrp and myHrp then
+                myHrp.CFrame = CFrame.new(targetHrp.Position)
+            end
+            task.wait(0.01)
+        end)
+        return true
+    end
+
+    local function f25c(name)
+        if not name or name == "" then return end
+        local target = f22c(name)
+        if not target then f21c("[-] Player not found: " .. name); return end
+        if flag8c and instance10 then f21c("[-] Already killing another user"); return end
+        f23c()
+        if f24c(target) then f21c("[+] Killing " .. target.Name)
+        else f21c("[-] Failed to kill " .. target.Name) end
+    end
+
+    local function f26c()
+        if flag8c and instance10 then
+            local n = instance10.Name
+            f19c()
+            f21c("[+] Stopped Killing " .. n)
+        end
+        f20c()
+    end
+
+    local after
+    local function f27c()
+        if flag9c then return end
+        flag9c = true
+        f23c()
+        local wasKilling = flag8c
+        local wasTarget = instance10
+        f19c()
+        local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+        if myHrp then myHrp.CFrame = CFrame.new(52, 20, 24) end
+        f21c("[] Fixing Bot")
+        if after then after:Disconnect() end
+        task.delay(1, function()
+            flag9c = false
+            if wasKilling and wasTarget and wasTarget.Parent then f24c(wasTarget) end
+            after = nil
+        end)
+    end
+
+    local function f28c()
+        if connect11 then connect11:Disconnect(); connect11 = nil end
+    end
+
+    local function f29c()
+        f28c()
+        if not findFirstChild3 then return end
+        connect11 = TextChatService.MessageReceived:Connect(function(msg)
+            if msg.TextSource and msg.TextSource.Name == findFirstChild3.Name then
+                local text = msg.Text:lower()
+                local killName = text:match("^%.kill%s+(.+)$")
+                if killName then f25c(killName:gsub("^%s+", "")) end
+                if text == ".fix" then f27c() end
+                if text == ".stop" then f26c() end
+            end
+        end)
+    end
+
+    local dropdown = KillFarmTab:CreateDropdown({
+        Name = "Select User to Monitor",
+        Options = f18c(),
+        CurrentOption = "",
+        MultipleOptions = false,
+        Callback = function(sel)
+            local name = sel[1]
+            if name and name ~= "No Players" then
+                findFirstChild3 = Players:FindFirstChild(name)
+                Rayfield:Notify({ Title = "User Selected", Content = "Monitoring: " .. name, Duration = 2 })
+                if giveCommands then f28c(); f29c() end
+            end
+        end,
+    })
+
+    local initial = f18c()
+    if #initial > 0 and initial[1] ~= "No Players" then
+        dropdown:Set({ initial[1] })
+        findFirstChild3 = Players:FindFirstChild(initial[1])
+    end
+
+    KillFarmTab:CreateButton({
+        Name = "Refresh Players",
+        Callback = function()
+            local list = f18c()
+            dropdown:Set(list)
+            if #list > 0 and list[1] ~= "No Players" then
+                dropdown:Set({ list[1] })
+                findFirstChild3 = Players:FindFirstChild(list[1])
+                Rayfield:Notify({ Title = "Players Refreshed", Content = "Now monitoring: " .. list[1], Duration = 2 })
+                if giveCommands then f28c(); f29c() end
+            else
+                findFirstChild3 = nil
+                if giveCommands then f28c() end
+                Rayfield:Notify({ Title = "Players Refreshed", Content = "No players found", Duration = 2 })
+            end
+        end,
+    })
+
+    local giveCommandsToggle = KillFarmTab:CreateToggle({
+        Name = "Give Commands",
+        CurrentValue = false,
+        Callback = function(on)
+            giveCommands = on
+            if on then
+                if not findFirstChild3 then
+                    Rayfield:Notify({ Title = "Error", Content = "Please select a user first!", Duration = 3 })
+                    giveCommandsToggle:Set(false)
+                    giveCommands = false
+                    return
+                end
+                f29c()
+                Rayfield:Notify({ Title = "Commands Enabled", Content = "Listening to " .. findFirstChild3.Name, Duration = 3 })
+            else
+                f28c(); f19c(); f23c()
+                Rayfield:Notify({ Title = "Commands Disabled", Content = "Stopped listening", Duration = 2 })
+            end
+        end,
+    })
+
+    KillFarmTab:CreateParagraph({
+        Title = "Available Commands",
+        Content = ".kill {user} - Kill a player\n.fix - Teleport to 52,20,24, then resume\n.stop - Stop killing and teleport to 52,20,24",
+    })
+
+    KillFarmTab:CreateSection("Anti Sit")
+
+    local jumpSpamEnabled = false
+    local jumpDelay = 0.1
+    local jumpThread
+
+    local function doJump()
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum and hum.Sit == false then
+            hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        end
+    end
+
+    local function startJumpSpam()
+        if jumpThread then task.cancel(jumpThread) end
+        jumpThread = task.spawn(function()
+            while jumpSpamEnabled do doJump(); task.wait(jumpDelay) end
+        end)
+    end
+
+    KillFarmTab:CreateToggle({
+        Name = "Auto Jump Spam",
+        CurrentValue = false,
+        Callback = function(on)
+            jumpSpamEnabled = on
+            if on then
+                startJumpSpam()
+                Rayfield:Notify({ Title = "Jump Spam", Content = "Started! Jumping every " .. jumpDelay .. " seconds", Duration = 3 })
+            else
+                if jumpThread then task.cancel(jumpThread); jumpThread = nil end
+                Rayfield:Notify({ Title = "Jump Spam", Content = "Stopped!", Duration = 3 })
+            end
+        end,
+    })
+    KillFarmTab:CreateSlider({
+        Name = "Jump Delay",
+        Range = { 0.05, 1 }, Increment = 0.01, Suffix = " Seconds", CurrentValue = 0.1,
+        Callback = function(v)
+            jumpDelay = v
+            if jumpSpamEnabled then startJumpSpam() end
+        end,
+    })
+    KillFarmTab:CreateToggle({
+        Name = "Super Jump",
+        CurrentValue = false,
+        Callback = function(on)
+            local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+            if hum then
+                hum.JumpPower = on and 80 or 50
+                hum.UseJumpPower = true
+            end
+            Rayfield:Notify({ Title = "Super Jump", Content = on and "Enabled! Jump power increased" or "Disabled! Jump power reset", Duration = 2 })
+        end,
+    })
+
+    KillFarmTab:CreateParagraph({
+        Title = "Mandatory/Needed",
+        Content = "Enable PC Aura located in the Combat & Defense tab!",
+    })
+    KillFarmTab:CreateParagraph({
+        Title = "Status",
+        Content = "Select a user and enable 'Give Commands' to begin",
+    })
+
+    RunService.Heartbeat:Connect(function(delta)
+        local char = LocalPlayer.Character
+        local hum = getHumanoid(char)
+        local hrp = getHumanoidRootPart(char)
+        if not hum or not hrp then return end
+
+        if v2t.rushEnabled and v2t.rushTarget ~= "" then
+            local targetPlayer = f1t(v2t.rushTarget)
+            local targetHrp = targetPlayer and targetPlayer ~= LocalPlayer and getHumanoidRootPart(targetPlayer.Character)
+            local targetHum = targetPlayer and getHumanoid(targetPlayer.Character)
+            if targetHrp and targetHum and targetHum.Health > 0 then
+                local lv = targetHrp.CFrame.LookVector
+                local flat = Vector3.new(lv.X, 0, lv.Z)
+                if flat.Magnitude < 0.001 then flat = Vector3.new(0, 0, -1) else flat = flat.Unit end
+                local destPos = targetHrp.Position - flat * 4
+                local dest = Vector3.new(destPos.X, targetHrp.Position.Y, destPos.Z)
+                if (dest - hrp.Position).Magnitude > 0.6 then
+                    local lerped = hrp.Position:Lerp(dest, math.clamp(delta * 4, 0, 1))
+                    hum:Move(Vector3.zero, false)
+                    hrp.CFrame = CFrame.lookAt(lerped, targetHrp.Position)
+                else
+                    hum:Move(Vector3.zero, false)
+                    hrp.CFrame = CFrame.lookAt(hrp.Position, targetHrp.Position)
+                end
+            end
+        end
+
+        if v2t.autoKillTPEnabled and v2t.autoKillTarget ~= "" then
+            local targetPlayer = f1t(v2t.autoKillTarget)
+            local targetHrp = targetPlayer and targetPlayer ~= LocalPlayer and getHumanoidRootPart(targetPlayer.Character)
+            local targetHum = targetPlayer and getHumanoid(targetPlayer.Character)
+            if targetHrp and targetHum and targetHum.Health > 0 then
+                local dest
+                if v2t.autoFarmPosition == "Above" then
+                    dest = targetHrp.Position + Vector3.new(0, 3, 0)
+                else
+                    dest = targetHrp.Position - targetHrp.CFrame.LookVector * 4
+                end
+                hrp.CFrame = CFrame.lookAt(dest, targetHrp.Position)
+            end
+        end
+
+        if v2t.hitboxAuraEnabled then
+            local npcs = Workspace:FindFirstChild("NPCs")
+            local closest, closestDist = nil, v2t.hitboxDistance
+            if npcs then
+                for _, model in ipairs(npcs:GetChildren()) do
+                    if model:IsA("Model") then
+                        local nHrp = model:FindFirstChild("HumanoidRootPart")
+                        local nHum = model:FindFirstChildOfClass("Humanoid")
+                        if nHrp and nHum and nHum.Health > 0 then
+                            local d = (hrp.Position - nHrp.Position).Magnitude
+                            if d <= closestDist then closest, closestDist = nHrp, d end
+                        end
+                    end
+                end
+            end
+            if closest then
+                if not hitboxCache[closest] then
+                    hitboxCache[closest] = {
+                        Size = closest.Size, Transparency = closest.Transparency,
+                        Color = closest.Color, Material = closest.Material,
+                        CanCollide = closest.CanCollide,
+                    }
+                end
+                closest.Size = Vector3.new(v2t.hitboxSize, v2t.hitboxSize, v2t.hitboxSize)
+                closest.Transparency = 0.5
+                closest.Color = Color3.fromRGB(255, 100, 100)
+                closest.Material = Enum.Material.Neon
+                closest.CanCollide = false
+            else
+                for part, saved in pairs(hitboxCache) do
+                    if part and part.Parent then
+                        pcall(function()
+                            part.Size = saved.Size
+                            part.Transparency = saved.Transparency
+                            part.Color = saved.Color
+                            part.Material = saved.Material
+                            part.CanCollide = saved.CanCollide
+                        end)
+                    end
+                    hitboxCache[part] = nil
+                end
+            end
+        end
+    end)
+
+    Players.PlayerAdded:Connect(function()
+        task.wait(0.5)
+        local list = f18c()
+        if #list > 0 and list[1] ~= "No Players" and not findFirstChild3 then
+            dropdown:Set({ list[1] })
+            findFirstChild3 = Players:FindFirstChild(list[1])
+            if giveCommands then f28c(); f29c() end
+        end
+    end)
+
+    Players.PlayerRemoving:Connect(function(leaving)
+        task.wait(0.5)
+        if findFirstChild3 and findFirstChild3.Name == leaving.Name then
+            findFirstChild3 = nil
+            if giveCommands then
+                f28c()
+                Rayfield:Notify({ Title = "User Left", Content = "Monitored user left the game", Duration = 2 })
+                giveCommandsToggle:Set(false)
+                giveCommands = false
+            end
+            f19c(); f23c()
+            local list = f18c()
+            if #list > 0 and list[1] ~= "No Players" then
+                dropdown:Set({ list[1] })
+                findFirstChild3 = Players:FindFirstChild(list[1])
+            end
+        end
+        if instance10 and instance10.Name == leaving.Name then f19c() end
+    end)
+
+    LocalPlayer.CharacterAdded:Connect(function()
+        if flag8c and instance10 then f24c(instance10) end
+    end)
+end
+
+-- ═══════════════ FREEZE TAB ═══════════════
+FreezeTab:CreateSection("Freeze GUI")
+FreezeTab:CreateButton({
+    Name = "Open Freeze GUI",
+    Callback = function()
+        local declineRequest = ReplicatedStorage:WaitForChild("DeclineRequest", 5)
+        local carryStarted   = ReplicatedStorage:WaitForChild("CarryStarted", 5)
+        local sendRequestGui = ReplicatedStorage:WaitForChild("SendRequestGui", 5)
+        local stopCarry      = ReplicatedStorage:WaitForChild("StopCarry", 5)
+        local togglePrompts  = ReplicatedStorage:WaitForChild("TogglePrompts", 5)
+        local carryRequest   = ReplicatedStorage:WaitForChild("CarryRequest", 5)
+
+        if not (declineRequest and carryStarted and sendRequestGui and stopCarry and togglePrompts and carryRequest) then
+            Rayfield:Notify({ Title = "Freeze GUI", Content = "Missing remotes — make sure you're in-game.", Duration = 3 })
+            return
+        end
+
+        local localPlayer4 = LocalPlayer
+        local v25 = {}
+
+        local function f11(key5, p6) return v25[key5] ~= nil and v25[key5] or p6 end
+        local function f12(key6, text) v25[key6] = text end
+        local function f13(text2)
+            local list = {}
+            if text2 == "" then return list end
+            for match2 in text2:gmatch("%S+") do table.insert(list, match2:lower()) end
+            return list
+        end
+        local function f14(text3, list2)
+            if #list2 == 0 then return true end
+            local lower3 = text3:lower()
+            for _, value44 in ipairs(list2) do
+                if lower3:find(value44, 1, true) then return true end
+            end
+            return false
+        end
+        local function f15(text4, list3)
+            local lower4 = text4:lower()
+            for _, value45 in ipairs(list3) do
+                if lower4:find(value45, 1, true) then return true end
+            end
+            return false
+        end
+
+        local map2 = {}
+        local v26 = { requests = 0, carries = 0, guis = 0, prompts = 0 }
+        local function f16() return v26 end
+        local function f17() v26 = { requests = 0, carries = 0, guis = 0, prompts = 0 } end
+
+        local function f18()
+            if map2.declineRequest then map2.declineRequest:Disconnect() end
+            if map2.carryStarted then map2.carryStarted:Disconnect() end
+            if map2.sendRequestGui then map2.sendRequestGui:Disconnect() end
+            if map2.togglePrompts then map2.togglePrompts:Disconnect() end
+            if map2.spamLoop then map2.spamLoop:Disconnect() end
+            f17()
+            map2.declineRequest = localPlayer4.ChildAdded:Connect(function(child)
+                if child:IsA("RemoteEvent") or child:IsA("RemoteFunction") then
+                    local lower5 = string.lower(child.Name)
+                    if lower5:find("request") or lower5:find("invite") or lower5:find("accept") then
+                        for j = 1, 4 do pcall(function() declineRequest:FireServer() end) end
+                        v26.requests = v26.requests + 1
+                    end
+                end
+            end)
+            map2.carryStarted = carryStarted.OnClientEvent:Connect(function(p7)
+                local v27 = f13((f11("DeclineWhitelist", "")))
+                local flag4 = true
+                if #v27 > 0 and p7 then
+                    if f14(p7.Name, v27) or f14(p7.DisplayName, v27) then flag4 = false end
+                end
+                if flag4 then
+                    for k = 1, 5 do pcall(function()
+                        stopCarry:FireServer(); declineRequest:FireServer()
+                    end) end
+                    v26.carries = v26.carries + 1
+                end
+            end)
+            map2.sendRequestGui = sendRequestGui.OnClientEvent:Connect(function(p8)
+                local v28 = f13((f11("DeclineWhitelist", "")))
+                local v29 = #v28 > 0
+                local flag5 = true
+                if v29 and p8 then
+                    if f14(p8.Name, v28) or f14(p8.DisplayName, v28) then flag5 = false end
+                end
+                if flag5 then
+                    for m = 1, 5 do pcall(function()
+                        declineRequest:FireServer(); stopCarry:FireServer()
+                    end) end
+                    v26.guis = v26.guis + 1
+                end
+            end)
+            map2.togglePrompts = togglePrompts.OnClientEvent:Connect(function(...)
+                for n = 1, 5 do pcall(function() togglePrompts:FireServer(false) end) end
+                v26.prompts = v26.prompts + 1
+            end)
+            map2.spamLoop = RunService.Heartbeat:Connect(function()
+                if f11("AutoDecline", false) then
+                    for i6 = 1, 5 do pcall(function()
+                        declineRequest:FireServer(); stopCarry:FireServer(); togglePrompts:FireServer(false)
+                    end) end
+                end
+            end)
+        end
+
+        local function f19()
+            for _, value46 in pairs(map2) do if value46 then value46:Disconnect() end end
+            map2 = {}; f17()
+        end
+
+        local map3 = {}
+        local function f20()
+            if map3.megaSpamLoop then map3.megaSpamLoop:Disconnect() end
+            if map3.acceptIncoming then map3.acceptIncoming:Disconnect() end
+            map3.acceptIncoming = sendRequestGui.OnClientEvent:Connect(function(p9)
+                if p9 and p9 ~= localPlayer4 then
+                    local v30 = f11("AutoAcceptWhitelist", "")
+                    local v31 = f11("AutoAcceptBlacklist", "")
+                    local v32 = f13(v30)
+                    local v33 = f13(v31)
+                    if f15(p9.Name, v33) or f15(p9.DisplayName, v33) then return end
+                    local flag6 = false
+                    if #v32 == 0 then flag6 = true
+                    elseif f14(p9.Name, v32) or f14(p9.DisplayName, v32) then flag6 = true end
+                    if flag6 then
+                        for i7 = 0, 1 do pcall(function() carryRequest:FireServer(p9, 1, 0, 1, 0, 180, 0) end) end
+                    end
+                end
+            end)
+            map3.megaSpamLoop = RunService.Heartbeat:Connect(function()
+                if f11("AutoAcceptRequests", false) then
+                    local v34 = f11("AutoAcceptWhitelist", "")
+                    local v35 = f11("AutoAcceptBlacklist", "")
+                    local v36 = f13(v34)
+                    local v37 = f13(v35)
+                    for _, v38 in Players:GetPlayers() do
+                        if v38 ~= localPlayer4 then
+                            if not (f15(v38.Name, v37) or f15(v38.DisplayName, v37)) then
+                                local flag7 = false
+                                if #v36 == 0 then flag7 = true
+                                elseif f14(v38.Name, v36) or f14(v38.DisplayName, v36) then flag7 = true end
+                                if flag7 then
+                                    for i8 = 0, 1 do pcall(function() carryRequest:FireServer(v38, 1, 0, 1, 0, 180, 0) end) end
+                                end
+                            end
+                        end
+                    end
+                end
+            end)
+        end
+
+        local function f21()
+            for _, value47 in pairs(map3) do if value47 then value47:Disconnect() end end
+            map3 = {}
+        end
+
+        local function f22()
+            if map3.declineLoop then map3.declineLoop:Disconnect() end
+            map3.declineLoop = RunService.Heartbeat:Connect(function()
+                if f11("AutoDeclineRequests", false) then
+                    pcall(function() declineRequest:FireServer(); stopCarry:FireServer() end)
+                end
+            end)
+        end
+
+        local function f23()
+            if map3.declineLoop then map3.declineLoop:Disconnect(); map3.declineLoop = nil end
+        end
+
+        local v39 = {}
+        local function f24()
+            if v39.spamLoop then v39.spamLoop:Disconnect() end
+            v39.spamLoop = RunService.Heartbeat:Connect(function()
+                if f11("SpamCarry", false) then
+                    local v40 = f11("SpamCarryTarget", "")
+                    if v40 == "" then return end
+                    local target = Players:FindFirstChild(v40)
+                    if not target then return end
+                    for i9 = 0, 1 do pcall(function() carryRequest:FireServer(target, 1, 0, 1, 0, 180, 0) end) end
+                end
+            end)
+        end
+
+        local function f25()
+            if v39.spamLoop then v39.spamLoop:Disconnect(); v39.spamLoop = nil end
+        end
+
+        local combinedAutoToolsGUI = Instance.new("ScreenGui")
+        combinedAutoToolsGUI.Name = "TFKFreezeGUI"
+        combinedAutoToolsGUI.ResetOnSpawn = false
+        combinedAutoToolsGUI.Parent = CoreGui
+
+        local frame = Instance.new("Frame")
+        frame.Size = UDim2.new(0, 380, 0, 650)
+        frame.Position = UDim2.new(0.5, -190, 0.5, -325)
+        frame.BackgroundColor3 = Color3.fromRGB(35, 20, 20)
+        frame.BorderSizePixel = 2
+        frame.BorderColor3 = Color3.fromRGB(220, 50, 50)
+        frame.Active = true
+        frame.Draggable = true
+        frame.ClipsDescendants = true
+        frame.Parent = combinedAutoToolsGUI
+        Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 12)
+
+        local frame2 = Instance.new("Frame")
+        frame2.Size = UDim2.new(1, 0, 0, 45)
+        frame2.BackgroundColor3 = Color3.fromRGB(220, 50, 50)
+        frame2.BorderSizePixel = 0
+        frame2.Parent = frame
+        Instance.new("UICorner", frame2).CornerRadius = UDim.new(0, 12, 0, 0)
+
+        local textLabel = Instance.new("TextLabel")
+        textLabel.Size = UDim2.new(1, -50, 1, 0)
+        textLabel.Position = UDim2.new(0, 10, 0, 0)
+        textLabel.BackgroundTransparency = 1
+        textLabel.Text = "TFK Freeze Reworked"
+        textLabel.TextColor3 = Color3.new(1, 1, 1)
+        textLabel.TextSize = 16
+        textLabel.Font = Enum.Font.GothamBold
+        textLabel.TextXAlignment = Enum.TextXAlignment.Left
+        textLabel.Parent = frame2
+
+        local textButton = Instance.new("TextButton")
+        textButton.Size = UDim2.new(0, 40, 0, 40)
+        textButton.Position = UDim2.new(1, -42, 0.5, -20)
+        textButton.BackgroundColor3 = Color3.fromRGB(160, 25, 25)
+        textButton.BorderSizePixel = 0
+        textButton.TextColor3 = Color3.new(1, 1, 1)
+        textButton.TextSize = 24
+        textButton.Font = Enum.Font.GothamBold
+        textButton.Text = "×"
+        textButton.Parent = frame2
+        Instance.new("UICorner", textButton).CornerRadius = UDim.new(0, 6)
+        textButton.MouseButton1Click:Connect(function() combinedAutoToolsGUI:Destroy() end)
+
+        local scrollingFrame = Instance.new("ScrollingFrame")
+        scrollingFrame.Size = UDim2.new(1, -4, 1, -50)
+        scrollingFrame.Position = UDim2.new(0, 2, 0, 45)
+        scrollingFrame.BackgroundColor3 = Color3.fromRGB(28, 18, 18)
+        scrollingFrame.BorderSizePixel = 1
+        scrollingFrame.BorderColor3 = Color3.fromRGB(220, 50, 50)
+        scrollingFrame.ScrollBarThickness = 8
+        scrollingFrame.ScrollBarImageColor3 = Color3.fromRGB(220, 50, 50)
+        scrollingFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+        scrollingFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        scrollingFrame.Parent = frame
+        Instance.new("UICorner", scrollingFrame).CornerRadius = UDim.new(0, 4)
+        local instance6 = Instance.new("UIPadding", scrollingFrame)
+        instance6.PaddingLeft = UDim.new(0, 10)
+        instance6.PaddingRight = UDim.new(0, 10)
+        instance6.PaddingTop = UDim.new(0, 10)
+        instance6.PaddingBottom = UDim.new(0, 10)
+        Instance.new("UIListLayout", scrollingFrame).Padding = UDim.new(0, 8)
+
+        local function makeTextLabel3(scrollingFrame2, text5)
+            local frame3 = Instance.new("Frame")
+            frame3.Size = UDim2.new(1, 0, 0, 26)
+            frame3.BackgroundColor3 = Color3.fromRGB(220, 50, 50)
+            frame3.BackgroundTransparency = 0.6
+            frame3.Parent = scrollingFrame2
+            Instance.new("UICorner", frame3).CornerRadius = UDim.new(0, 6)
+            local textLabel2 = Instance.new("TextLabel")
+            textLabel2.Size = UDim2.new(1, -8, 1, 0)
+            textLabel2.Position = UDim2.new(0, 8, 0, 0)
+            textLabel2.BackgroundTransparency = 1
+            textLabel2.Text = "▶️ " .. text5:upper()
+            textLabel2.TextColor3 = Color3.new(1, 1, 1)
+            textLabel2.TextSize = 12
+            textLabel2.Font = Enum.Font.GothamBold
+            textLabel2.TextXAlignment = Enum.TextXAlignment.Left
+            textLabel2.Parent = frame3
+        end
+
+        local function makeTextButton(scrollingFrame3, text6, p10, p11, p12)
+            local frame4 = Instance.new("Frame")
+            frame4.Size = UDim2.new(1, 0, 0, 32)
+            frame4.BackgroundColor3 = Color3.fromRGB(55, 35, 35)
+            frame4.Parent = scrollingFrame3
+            Instance.new("UICorner", frame4).CornerRadius = UDim.new(0, 6)
+            local v41 = f11(p10, p11)
+            local textLabel3 = Instance.new("TextLabel")
+            textLabel3.Size = UDim2.new(0.6, 0, 1, 0)
+            textLabel3.Position = UDim2.new(0, 10, 0, 0)
+            textLabel3.BackgroundTransparency = 1
+            textLabel3.Text = text6
+            textLabel3.TextColor3 = Color3.fromRGB(230, 220, 220)
+            textLabel3.TextSize = 12
+            textLabel3.Font = Enum.Font.Gotham
+            textLabel3.TextXAlignment = Enum.TextXAlignment.Left
+            textLabel3.Parent = frame4
+            local textButton2 = Instance.new("TextButton")
+            textButton2.Size = UDim2.new(0, 56, 0, 24)
+            textButton2.Position = UDim2.new(1, -62, 0.5, -12)
+            textButton2.BackgroundColor3 = v41 and Color3.fromRGB(220, 50, 50) or Color3.fromRGB(80, 60, 60)
+            textButton2.Text = v41 and "ON" or "OFF"
+            textButton2.TextColor3 = Color3.new(1, 1, 1)
+            textButton2.TextSize = 11
+            textButton2.Font = Enum.Font.GothamBold
+            textButton2.Parent = frame4
+            Instance.new("UICorner", textButton2).CornerRadius = UDim.new(0, 5)
+            textButton2.MouseButton1Click:Connect(function()
+                v41 = not v41
+                f12(p10, v41)
+                textButton2.BackgroundColor3 = v41 and Color3.fromRGB(220, 50, 50) or Color3.fromRGB(80, 60, 60)
+                textButton2.Text = v41 and "ON" or "OFF"
+                if p12 then p12(v41) end
+            end)
+        end
+
+        local function makeTextLabel4(scrollingFrame4, text7, text8, placeholderText)
+            local frame5 = Instance.new("Frame")
+            frame5.Size = UDim2.new(1, 0, 0, 50)
+            frame5.BackgroundColor3 = Color3.fromRGB(55, 35, 35)
+            frame5.Parent = scrollingFrame4
+            Instance.new("UICorner", frame5).CornerRadius = UDim.new(0, 6)
+            local textLabel4 = Instance.new("TextLabel")
+            textLabel4.Size = UDim2.new(1, -12, 0, 18)
+            textLabel4.Position = UDim2.new(0, 8, 0, 4)
+            textLabel4.BackgroundTransparency = 1
+            textLabel4.Text = text7
+            textLabel4.TextColor3 = Color3.fromRGB(220, 180, 180)
+            textLabel4.TextSize = 10
+            textLabel4.Font = Enum.Font.Gotham
+            textLabel4.TextXAlignment = Enum.TextXAlignment.Left
+            textLabel4.Parent = frame5
+            local textBox = Instance.new("TextBox")
+            textBox.Size = UDim2.new(1, -12, 0, 22)
+            textBox.Position = UDim2.new(0, 6, 0, 24)
+            textBox.BackgroundColor3 = Color3.fromRGB(40, 25, 25)
+            textBox.Text = f11(text8, "")
+            textBox.PlaceholderText = placeholderText
+            textBox.PlaceholderColor3 = Color3.fromRGB(160, 120, 120)
+            textBox.TextColor3 = Color3.fromRGB(240, 210, 210)
+            textBox.TextSize = 11
+            textBox.Font = Enum.Font.Gotham
+            textBox.ClearTextOnFocus = false
+            textBox.Parent = frame5
+            Instance.new("UICorner", textBox).CornerRadius = UDim.new(0, 4)
+            textBox.FocusLost:Connect(function() f12(text8, textBox.Text) end)
+        end
+
+        local function makeTextLabel5(scrollingFrame5, text9, color)
+            local textLabel5 = Instance.new("TextLabel")
+            textLabel5.Size = UDim2.new(1, 0, 0, 18)
+            textLabel5.BackgroundTransparency = 1
+            textLabel5.Text = text9
+            textLabel5.TextColor3 = color or Color3.fromRGB(220, 180, 180)
+            textLabel5.TextSize = 10
+            textLabel5.Font = Enum.Font.Gotham
+            textLabel5.Parent = scrollingFrame5
+            textLabel5.TextXAlignment = Enum.TextXAlignment.Left
+        end
+
+        local function makeTextLabel6(scrollingFrame6)
+            local frame6 = Instance.new("Frame")
+            frame6.Size = UDim2.new(1, 0, 0, 110)
+            frame6.BackgroundColor3 = Color3.fromRGB(220, 50, 50)
+            frame6.BackgroundTransparency = 0.7
+            frame6.Parent = scrollingFrame6
+            Instance.new("UICorner", frame6).CornerRadius = UDim.new(0, 6)
+            local textLabel6 = Instance.new("TextLabel")
+            textLabel6.Size = UDim2.new(1, 0, 0, 22)
+            textLabel6.BackgroundTransparency = 1
+            textLabel6.Text = "📊 DECLINE STATS"
+            textLabel6.TextColor3 = Color3.new(1, 1, 1)
+            textLabel6.TextSize = 12
+            textLabel6.Font = Enum.Font.GothamBold
+            textLabel6.Parent = frame6
+            local statsLabel = Instance.new("TextLabel")
+            statsLabel.Name = "StatsLabel"
+            statsLabel.Size = UDim2.new(1, -12, 1, -26)
+            statsLabel.Position = UDim2.new(0, 6, 0, 22)
+            statsLabel.BackgroundTransparency = 1
+            statsLabel.Text = "📨 Requests: 0\n🚗 Carries: 0\n🖥️ GUIs: 0\n⚙️ Prompts: 0"
+            statsLabel.TextColor3 = Color3.fromRGB(240, 210, 210)
+            statsLabel.TextSize = 11
+            statsLabel.Font = Enum.Font.Gotham
+            statsLabel.TextXAlignment = Enum.TextXAlignment.Left
+            statsLabel.TextYAlignment = Enum.TextYAlignment.Top
+            statsLabel.Parent = frame6
+            return statsLabel
+        end
+
+        makeTextLabel3(scrollingFrame, "AUTO DECLINE")
+        makeTextButton(scrollingFrame, "Enable Auto Decline", "AutoDecline", false, function(on)
+            if on then f18() else f19() end
+        end)
+        makeTextLabel4(scrollingFrame, "Decline Whitelist (Optional)", "DeclineWhitelist", "player1 player2 player3")
+        makeTextLabel5(scrollingFrame, "💡 Leave empty to decline ALL", Color3.fromRGB(220, 100, 100))
+        makeTextLabel5(scrollingFrame, "💡 List names to EXCLUDE them", Color3.fromRGB(220, 100, 100))
+
+        makeTextLabel3(scrollingFrame, "AUTO ACCEPT & SEND")
+        makeTextButton(scrollingFrame, "Auto Accept Requests", "AutoAcceptRequests", false, function(on)
+            if on then f20() else f21() end
+        end)
+        makeTextLabel4(scrollingFrame, "Accept/Send Whitelist (Optional)", "AutoAcceptWhitelist", "player1 player2 player3")
+        makeTextLabel5(scrollingFrame, "💡 Leave empty to accept from ALL", Color3.fromRGB(220, 100, 100))
+        makeTextLabel5(scrollingFrame, "💡 List names to accept ONLY them", Color3.fromRGB(220, 100, 100))
+        makeTextLabel4(scrollingFrame, "Blacklist (Optional)", "AutoAcceptBlacklist", "player_to_reject player2")
+        makeTextLabel5(scrollingFrame, "🚫 Players in this list will be REJECTED", Color3.fromRGB(255, 100, 100))
+        makeTextLabel5(scrollingFrame, "🔥 Spams x5 per frame!", Color3.fromRGB(255, 100, 100))
+
+        makeTextLabel3(scrollingFrame, "AUTO DECLINE REQUESTS")
+        makeTextButton(scrollingFrame, "Enable Auto Decline", "AutoDeclineRequests", false, function(on)
+            if on then f22() else f23() end
+        end)
+        makeTextLabel5(scrollingFrame, "⚡ Continuously declines incoming requests", Color3.fromRGB(255, 180, 100))
+
+        makeTextLabel3(scrollingFrame, "SPAM CARRY")
+        makeTextButton(scrollingFrame, "Enable Spam Carry", "SpamCarry", false, function(on)
+            if on then f24() else f25() end
+        end)
+        makeTextLabel4(scrollingFrame, "Target Player Username", "SpamCarryTarget", "exact username here")
+        makeTextLabel5(scrollingFrame, "⚠️ Spams x5 per frame", Color3.fromRGB(255, 100, 100))
+        makeTextLabel5(scrollingFrame, "⚠️ Must type EXACT username", Color3.fromRGB(255, 100, 100))
+
+        makeTextLabel3(scrollingFrame, "STATS")
+        local textLabel7 = makeTextLabel6(scrollingFrame)
+
+        RunService.Heartbeat:Connect(function()
+            local v42 = f16()
+            textLabel7.Text = string.format(
+                "📨 Requests: %d\n🚗 Carries: %d\n🖥️ GUIs: %d\n⚙️ Prompts: %d",
+                v42.requests, v42.carries, v42.guis, v42.prompts
+            )
+        end)
+
+        UserInputService.InputBegan:Connect(function(input, p17)
+            if not p17 and input.KeyCode == Enum.KeyCode.L then
+                frame.Visible = not frame.Visible
+            end
+        end)
+        print("✅ TFK Freeze GUI Loaded! (L to toggle)")
+    end,
+})
+
+FreezeTab:CreateParagraph({
+    Title = "Freeze GUI Info",
+    Content = "Opens the draggable 'TFK Freeze Reworked' panel. Use L to show/hide it. Handles Auto Decline, Auto Accept, Spam Carry, and live stats.",
+})
+
+-- ═══════════════ SETTINGS TAB ═══════════════
+SettingsTab:CreateSection("Combat Settings")
+
+SettingsTab:CreateSlider({
+    Name = "PC Aura Speed",
+    Range = { 1, 100 },
+    Increment = 1,
+    Suffix = "% Speed",
+    CurrentValue = 80,
+    Callback = function(pct)
+        local mappedCps = math.clamp(math.floor(pct / 100 * 20 + 0.5), 1, 20)
+        if UI_REFS.PCAuraCPS then UI_REFS.PCAuraCPS:Set(mappedCps) end
+        Rayfield:Notify({ Title = "PC Aura Speed", Content = "Set to " .. pct .. "% (" .. mappedCps .. " CPS)", Duration = 1 })
+    end,
+})
+
+SettingsTab:CreateSlider({
+    Name = "PC Aura Range",
+    Range = { 10, 50 },
+    Increment = 1,
+    Suffix = " Studs",
+    CurrentValue = 15,
+    Callback = function(studs)
+        local clamped = math.clamp(studs, 5, 20)
+        if UI_REFS.PCAuraRange then UI_REFS.PCAuraRange:Set(clamped) end
+        if studs > 20 then
+            Rayfield:Notify({ Title = "PC Aura Range", Content = "Capped at 20 studs (PC Aura max). Increase it in Combat tab if needed.", Duration = 3 })
+        end
+    end,
+})
+
+SettingsTab:CreateSlider({
+    Name = "Spam Carry Speed",
+    Range = { 1, 100 },
+    Increment = 1,
+    Suffix = "% Speed",
+    CurrentValue = 100,
+    Callback = function(pct)
+        _G.CarrySpeed = pct
+        Rayfield:Notify({ Title = "Carry Speed", Content = "Set to " .. pct .. "%", Duration = 1 })
+    end,
+})
+
+SettingsTab:CreateSection("Utilities")
+
+SettingsTab:CreateButton({
+    Name = "Load Infinite Yield",
+    Callback = function()
+        Rayfield:Notify({ Title = "Infinite Yield", Content = "Loading...", Duration = 2 })
+        pcall(function()
+            loadstring(game:HttpGet("https://raw.githubusercontent.com/EdgeIY/infiniteyield/master/source"))()
+        end)
+        Rayfield:Notify({ Title = "Infinite Yield", Content = "Loaded Successfully!", Duration = 2 })
+    end,
+})
+
+SettingsTab:CreateButton({
+    Name = "Load Emotes",
+    Callback = function()
+        Rayfield:Notify({ Title = "Emotes", Content = "Loading...", Duration = 2 })
+        pcall(function()
+            loadstring(game:HttpGet("https://rawscripts.net/raw/Universal-Script-7yd7-I-Emote-Script-48024"))()
+        end)
+        Rayfield:Notify({ Title = "Emotes", Content = "Loaded Successfully!", Duration = 2 })
+    end,
+})
+
+SettingsTab:CreateButton({
+    Name = "🔄 Rejoin Game",
+    Callback = function()
+        Rayfield:Notify({ Title = "Rejoining", Content = "Teleporting to same game...", Duration = 2 })
+        task.wait(1)
+        pcall(function()
+            TeleportService:Teleport(game.PlaceId, LocalPlayer)
+        end)
+    end,
+})
+
+SettingsTab:CreateSection("Startup")
+
+SettingsTab:CreateButton({
+    Name = "Send Loaded Message to Chat",
+    Callback = function()
+        task.defer(function()
+            local sent = false
+            pcall(function()
+                local channels = TextChatService:FindFirstChild("TextChannels")
+                local rbxGeneral = channels and channels:FindFirstChild("RBXGeneral")
+                if rbxGeneral then
+                    rbxGeneral:SendAsync("-> Loading TFK HUB <-")
+                    sent = true
+                end
+            end)
+            if not sent then
+                pcall(function()
+                    local defaultChat = ReplicatedStorage:FindFirstChild("DefaultChatSystemChatEvents")
+                    local sayMessageRequest = defaultChat and defaultChat:FindFirstChild("SayMessageRequest")
+                    if sayMessageRequest then
+                        sayMessageRequest:FireServer("-> Loading TFK HUB <-", "All")
+                        sent = true
+                    end
+                end)
+            end
+            Rayfield:Notify({
+                Title = "Chat",
+                Content = sent and "Loaded message sent." or "Couldn't send (no chat remote).",
+                Duration = 2,
+            })
+        end)
+    end,
+})
+
+SettingsTab:CreateParagraph({
+    Title = "About the sliders",
+    Content = "PC Aura Speed and Range drive the sliders in the Combat tab. Spam Carry Speed affects the Kill Farming Bot's spam rate.",
+})
+
+-- ═══════════════ VISUALS TAB ═══════════════
+VisualsTab:CreateSection("Visual Features")
+VisualsTab:CreateParagraph({ Title = "Visuals", Content = "Paste visual features here!" })
+
+-- ═══════════════ KEYBIND LISTENER ═══════════════
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+
+    if KEYBINDS.ForceField and input.KeyCode == KEYBINDS.ForceField then
+        local newState = not FEATURE_CONFIG.ShieldEnabled
+        FEATURE_CONFIG.ShieldEnabled = newState
+        if UI_REFS.ForceField then UI_REFS.ForceField:Set(newState) end
+    end
+
+    if KEYBINDS.AutoFarm and input.KeyCode == KEYBINDS.AutoFarm then
+        if UI_REFS.AutoFarm then
+            local newState = not isFarming
+            UI_REFS.AutoFarm:Set(newState)
+        end
+    end
+
+    if KEYBINDS.TPWalk and input.KeyCode == KEYBINDS.TPWalk then
+        local newState = not FEATURE_CONFIG.tpWalkEnabled
+        FEATURE_CONFIG.tpWalkEnabled = newState
+        if UI_REFS.TPWalk then UI_REFS.TPWalk:Set(newState) end
+    end
+
+    if KEYBINDS.Follow and input.KeyCode == KEYBINDS.Follow then
+        local newState = not FEATURE_CONFIG.followEnabled
+        FEATURE_CONFIG.followEnabled = newState
+        if UI_REFS.Follow then UI_REFS.Follow:Set(newState) end
+    end
+
+    if KEYBINDS.Orbit and input.KeyCode == KEYBINDS.Orbit then
+        if UI_REFS.Orbit then
+            local newState = not orbiting
+            UI_REFS.Orbit:Set(newState)
+        end
+    end
+
+    if KEYBINDS.PCAura and input.KeyCode == KEYBINDS.PCAura then
+        if UI_REFS.PCAura then
+            UI_REFS.PCAura:Set(not UI_REFS.PCAura.CurrentValue)
+        end
+    end
+
+    if KEYBINDS.Void and input.KeyCode == KEYBINDS.Void then
+        local targets = collectTargets()
+        Rayfield:Notify({ Title = "Void", Content = "Queuing " .. #targets .. " target(s)...", Duration = 2 })
+        runSequentialQueue(targets, "void")
+    end
+
+    if KEYBINDS.Bring and input.KeyCode == KEYBINDS.Bring then
+        local targets = collectTargets()
+        Rayfield:Notify({ Title = "Bring", Content = "Queuing " .. #targets .. " target(s)...", Duration = 2 })
+        runSequentialQueue(targets, "bring")
+    end
+end)
+
+-- ═══════════════ NOTIFICATION ═══════════════
+Rayfield:Notify({
+    Title = "Cyber Hub Loaded",
+    Content = "Press K to open the menu.",
+    Duration = 5,
+})
